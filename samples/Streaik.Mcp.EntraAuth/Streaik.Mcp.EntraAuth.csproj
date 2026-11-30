@@ -7,5 +7,6 @@
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Security.KeyVault.Secrets" Version="4.12.0" />
     <ProjectReference Include="../../src/Streaik.Mcp.Servers/Streaik.Mcp.Servers.csproj" />
+    <ProjectReference Include="../../../streaik-telemetry/src/Streaik.Telemetry.SqlServer/Streaik.Telemetry.SqlServer.csproj" />
   </ItemGroup>
 </Project>

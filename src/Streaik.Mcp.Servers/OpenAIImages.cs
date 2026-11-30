@@ -39,6 +39,7 @@ internal static class OpenAIImages
         var folder = await PrepareImageOutput(services, OpenAIProvider.Id, outputFolderUrl, ct);
         var provider = services.GetRequiredService<OpenAIProvider>();
         var image = await provider.GenerateImageAsync(request, NoHeaders, ct);
+        await McpUsage.RecordAsync(services, OpenAIProvider.Id, request.Model!, image.Usage ?? (object?)image.SvgUsage);
         return await OpenAiImage(services, image, values[nameof(filename)], folder, ct);
     }, ct);
 
@@ -65,6 +66,7 @@ internal static class OpenAIImages
             Model = reviewedModel, Prompt = reviewedPrompt, Size = Size(values[nameof(size)]), Background = values[nameof(background)],
             Quality = values[nameof(quality)], OutputFormat = "png", N = 1, ImageFiles = [input]
         }, NoHeaders, ct);
+        await McpUsage.RecordAsync(services, OpenAIProvider.Id, reviewedModel, result.Usage ?? (object?)result.SvgUsage);
         return await OpenAiImage(services, result, values[nameof(filename)], folder, ct);
     }, ct);
 
@@ -77,11 +79,13 @@ internal static class OpenAIImages
         var images = await services.GetRequiredService<ImageInputs>().ReadAsync(imageUrls, ct);
         var content = new List<ChatMessageContentPart> { new ChatMessageTextPart { Text = RequiredText(question) } };
         content.AddRange(images.Select(image => new ChatMessageImagePart { ImageUrl = new ChatMessageImageUrl { Url = image.DataUrl } }));
+        var nativeModel = ProviderModel(model, "openai/");
         var result = await services.GetRequiredService<OpenAIProvider>().CompleteChatAsync(new ChatCompletionOptions
         {
-            Model = ProviderModel(model, "openai/"), Store = false,
+            Model = nativeModel, Store = false,
             Messages = [new ChatMessage { Role = "user", Content = content.ToArray() }]
         }, NoHeaders, ct);
+        await McpUsage.RecordAsync(services, OpenAIProvider.Id, nativeModel, result.Usage);
         return Text(result.Choices.FirstOrDefault()?.Message?.Content is { } answer ? ChatMessageContentExtensions.ToText(answer) : null);
     }, ct);
 

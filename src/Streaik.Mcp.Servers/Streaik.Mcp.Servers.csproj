@@ -15,5 +15,6 @@
     <PackageReference Include="RESTCountries.NET" Version="3.6.1" />
     <PackageReference Include="RtfPipe" Version="2.0.7677.4303" />
     <ProjectReference Include="../../../streaik-providers/src/Streaik.Providers/Streaik.Providers.csproj" />
+    <ProjectReference Include="../../../streaik-telemetry/src/Streaik.Telemetry/Streaik.Telemetry.csproj" />
   </ItemGroup>
 </Project>

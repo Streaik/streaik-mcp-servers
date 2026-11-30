@@ -143,7 +143,8 @@ public static class McpHosting
     private static IEndpointConventionBuilder MapServer(WebApplication app, string id, string? authorizationPolicy,
         Action<McpServerOptions> configureSession, bool allowAnonymous = false)
     {
-        var endpoint = app.MapMcp($"/{id}").WithMetadata(configureSession).RequireCors("StreaikMcp");
+        var path = $"/{id}";
+        var endpoint = app.MapMcp(path).WithMetadata(configureSession, new McpUsage.EndpointPath(path)).RequireCors("StreaikMcp");
         if (allowAnonymous)
             endpoint.AllowAnonymous();
         else if (authorizationPolicy is not null)

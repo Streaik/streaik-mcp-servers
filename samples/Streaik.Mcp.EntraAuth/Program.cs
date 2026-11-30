@@ -2,6 +2,8 @@ using Azure.Identity;
 using Azure.Security.KeyVault.Secrets;
 using Streaik.Mcp.EntraAuth;
 using Streaik.Mcp.Servers;
+using Streaik.Telemetry;
+using Streaik.Telemetry.SqlServer;
 
 var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
@@ -30,7 +32,12 @@ else if (secretNames.Values.Any(name => !string.IsNullOrWhiteSpace(name)))
 
 var access = McpHosting.ResolveProviderAccess(configuration);
 var bridge = EntraProfiles.Read(configuration, access);
-if (bridge is not null) builder.Services.AddMcpOAuth(bridge);
+if (bridge is not null)
+{
+    builder.Services.AddMcpOAuth(bridge);
+    builder.Services.AddStreaikSqlUsageTelemetry<EntraUsageUserIdResolver>(
+        configuration.GetConnectionString(SqlUsageTelemetry.ConnectionStringName));
+}
 builder.Services.AddStreaikMcp(configuration, access);
 var app = builder.Build();
 if (bridge is { Prefix.Length: > 0 }) app.UsePathBase(bridge.Prefix);

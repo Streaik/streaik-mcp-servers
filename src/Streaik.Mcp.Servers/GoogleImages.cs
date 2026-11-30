@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Interactions.Models;
 using static Streaik.Mcp.Servers.ProviderToolSupport;
 
 namespace Streaik.Mcp.Servers;
@@ -71,7 +72,8 @@ internal static class GoogleImages
 
     private static async Task<JsonNode> GoogleInteraction(IServiceProvider services, string model, JsonArray input, JsonObject? format, CancellationToken ct)
     {
-        var payload = new JsonObject { ["model"] = GoogleModel(model), ["input"] = input, ["store"] = false };
+        var nativeModel = GoogleModel(model);
+        var payload = new JsonObject { ["model"] = nativeModel, ["input"] = input, ["store"] = false };
         if (format is not null) payload["response_format"] = format;
         using var request = new HttpRequestMessage(HttpMethod.Post, "v1beta/interactions") { Content = JsonContent.Create(payload) };
         request.Headers.Accept.ParseAdd("application/json");
@@ -79,7 +81,16 @@ internal static class GoogleImages
         request.Headers.Add("Api-Revision", "2026-05-20");
         var result = JsonNode.Parse(await Send(services, "mcp-google", request, 8 * 1024 * 1024, ct)) ?? throw new JsonException();
         if ((string?)result["status"] is { } status and not "completed") throw new InvalidOperationException("The Google interaction did not complete.");
+        if (result["usage"] is JsonObject usage)
+            await McpUsage.RecordAsync(services, "google", nativeModel, ReadUsage(usage));
         return result;
+    }
+
+    private static InteractionUsage? ReadUsage(JsonObject usage)
+    {
+        // Metering must not make a valid image or answer fail when Google's usage metadata changes.
+        try { return usage.Deserialize<InteractionUsage>(JsonSerializerOptions.Web); }
+        catch (JsonException) { return null; }
     }
 
     private static IEnumerable<JsonObject> GoogleOutput(JsonNode result) => result["steps"] is JsonArray steps

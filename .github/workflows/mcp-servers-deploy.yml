@@ -32,6 +32,7 @@ jobs:
             streaik-responses \
             streaik-messages \
             streaik-interactions \
+            streaik-telemetry \
             streaik-vercel
           do
             git clone --depth 1 "https://github.com/Streaik/$repo.git" "$repo"

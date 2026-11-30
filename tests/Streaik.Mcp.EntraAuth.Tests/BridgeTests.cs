@@ -395,7 +395,7 @@ public sealed partial class BridgeTests
             Dictionary<string, object>? parameters = null, object? clientCapabilities = null, string? progressToken = null,
             IReadOnlyDictionary<string, string>? headers = null)
         {
-            using var request = Bearer(HttpMethod.Post, new Uri(endpoint).AbsolutePath, token);
+            using var request = Bearer(HttpMethod.Post, new Uri(endpoint).PathAndQuery, token);
             request.Headers.Add("Mcp-Protocol-Version", McpHosting.ProtocolVersion);
             request.Headers.Add("Mcp-Method", method);
             if (name is not null) request.Headers.Add("Mcp-Name", name);

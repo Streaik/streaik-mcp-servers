@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Streaik.Mcp.Servers;
+using Streaik.Telemetry;
 
 namespace Streaik.Mcp.EntraAuth.Tests;
 
@@ -102,16 +103,21 @@ public sealed partial class BridgeTests
             var body = await request.Content!.ReadAsStringAsync(ct);
             Assert.Contains(google ? ImageBytes : "input.png", body);
             Assert.DoesNotContain(Photo, body);
-            return ImageResponse(google);
+            return google
+                ? JsonResponse(new { outputs = new[] { new { type = "image", data = ImageBytes, mime_type = "image/png" } }, usage = new { total_input_tokens = 3, total_tokens = 8 } })
+                : JsonResponse(new { data = new[] { new { b64_json = ImageBytes } }, usage = new { input_tokens = 3, total_tokens = 8 } });
         });
+        var usage = new UsageWriter();
         await using var host = await Fixture.StartAsync(configureServices: services =>
         {
+            AddUsageRecorder(services, usage);
             UseStub(services, google ? "mcp-google" : "openai", provider);
             UseStub(services, "mcp-graph-files", graph);
             UseStub(services, "mcp-graph-file-download", download);
         });
         var endpoint = google ? Images : Default;
         var token = await ManagedToken(host, endpoint);
+        var requestUrl = endpoint + "?ignore=this";
         var tool = google ? "GoogleNanoBanana_CreateImage" : "OpenAIImages_CreateImageEdit";
         var arguments = new { prompt = "Restyle", fileUrl = Photo };
         var parameters = Tool(tool, arguments);
@@ -138,7 +144,7 @@ public sealed partial class BridgeTests
             };
             result = await CallWithForm();
         }
-        else result = await ProviderCall(host, endpoint, tool, arguments, token);
+        else result = await ProviderCall(host, requestUrl, tool, arguments, token);
         Assert.False(IsError(result), result.GetRawText());
         var content = Assert.Single(result.GetProperty("content").EnumerateArray());
         Assert.Equal("resource_link", content.GetProperty("type").GetString());
@@ -146,8 +152,15 @@ public sealed partial class BridgeTests
         Assert.Equal(1, provider.Calls);
         Assert.Equal(4, graph.Calls);
         Assert.Equal(1, download.Calls);
+        var recorded = Assert.Single(usage.Records);
+        Assert.Equal(google ? "/google-images" : "/openai-images", recorded.Endpoint);
+        Assert.Equal($"entra:{Tenant}:{User}", recorded.UserId);
+        Assert.Equal(google ? "google" : "openai", recorded.Provider);
+        Assert.Equal(google ? "gemini-nano-banana-2.1" : "gpt-image-2.6-flare", recorded.Model);
+        Assert.Equal(8, recorded.Usage.GetProperty("total_tokens").GetInt32());
+        Assert.Null(recorded.Cost);
 
-        async Task<JsonElement> CallWithForm() => Result(await ReadRpc(await host.McpAsync(endpoint, token, "tools/call", tool,
+        async Task<JsonElement> CallWithForm() => Result(await ReadRpc(await host.McpAsync(requestUrl, token, "tools/call", tool,
             parameters, clientCapabilities: FormCapability)));
 
         void AssertNoUpstreamCalls()
@@ -250,6 +263,46 @@ public sealed partial class BridgeTests
 
     private static void UseStub(IServiceCollection services, string name, ProviderStub stub) =>
         services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => stub);
+
+    [Fact]
+    public async Task DiscoveryNonOptedInToolsAndMissingUsageDoNotWriteTelemetry()
+    {
+        var writer = new UsageWriter();
+        using var anthropic = new ProviderStub((_, _) => Task.FromResult(JsonResponse(new { data = Array.Empty<object>(), usage = new { input_tokens = 10 } })));
+        using var google = new ProviderStub((_, _) => Task.FromResult(JsonResponse(new { outputs = new[] { new { type = "text", text = "A view" } } })));
+        await using var host = await Fixture.StartAsync(configureServices: services =>
+        {
+            AddUsageRecorder(services, writer);
+            UseStub(services, "mcp-anthropic", anthropic);
+            UseStub(services, "mcp-google", google);
+        });
+        var skillsToken = await ManagedToken(host, Skills);
+        await ReadRpc(await host.McpAsync(Skills, skillsToken, "tools/list"));
+        Assert.False(IsError(await ProviderCall(host, Skills, "AnthropicSkills_List", new { }, skillsToken)));
+        var imagesToken = await ManagedToken(host, Images);
+        Assert.False(IsError(await ProviderCall(host, Images, "GoogleNanoBanana_AskImages",
+            new { question = "What is this?", imageUrls = new[] { "data:image/png;base64," + ImageBytes } }, imagesToken)));
+        Assert.Equal(1, google.Calls);
+        Assert.Empty(writer.Records);
+    }
+
+    private static void AddUsageRecorder(IServiceCollection services, UsageWriter writer)
+    {
+        services.AddSingleton<IUsageWriter>(writer);
+        services.AddSingleton<IUsageUserIdResolver, EntraUsageUserIdResolver>();
+        services.AddSingleton<UsageRecorder>();
+    }
+
+    private sealed class UsageWriter : IUsageWriter
+    {
+        public List<UsageRecord> Records { get; } = [];
+
+        public Task WriteAsync(UsageRecord record, CancellationToken cancellationToken)
+        {
+            Records.Add(record);
+            return Task.CompletedTask;
+        }
+    }
 
     private static Task<string> ManagedToken(Fixture host, string endpoint) => endpoint == Images
         ? WrapToken(host, endpoint, "images", ImagesApp) : WrapToken(host, endpoint, "default", DefaultApp);
