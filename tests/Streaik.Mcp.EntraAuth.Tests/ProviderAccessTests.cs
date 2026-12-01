@@ -104,7 +104,7 @@ public sealed partial class BridgeTests
             Assert.Contains(google ? ImageBytes : "input.png", body);
             Assert.DoesNotContain(Photo, body);
             return google
-                ? JsonResponse(new { outputs = new[] { new { type = "image", data = ImageBytes, mime_type = "image/png" } }, usage = new { total_input_tokens = 3, total_tokens = 8 } })
+                ? JsonResponse(new { outputs = new[] { new { type = "image", data = ImageBytes, mime_type = "image/png" } }, usage = new { total_input_tokens = 3, total_output_tokens = 5, total_tokens = 8 } })
                 : JsonResponse(new { data = new[] { new { b64_json = ImageBytes } }, usage = new { input_tokens = 3, total_tokens = 8 } });
         });
         var usage = new UsageWriter();
@@ -158,6 +158,8 @@ public sealed partial class BridgeTests
         Assert.Equal(google ? "google" : "openai", recorded.Provider);
         Assert.Equal(google ? "gemini-nano-banana-2.1" : "gpt-image-2.6-flare", recorded.Model);
         Assert.Equal(8, recorded.Usage.GetProperty("total_tokens").GetInt32());
+        Assert.Equal(3L, recorded.InputTokens);
+        Assert.Equal(google ? 5L : (long?)null, recorded.OutputTokens);
         Assert.Null(recorded.Cost);
 
         async Task<JsonElement> CallWithForm() => Result(await ReadRpc(await host.McpAsync(requestUrl, token, "tools/call", tool,
