@@ -33,7 +33,7 @@ public static class McpTransport
     {
         var endpoint = app.MapMcp(path).WithMetadata(configureSession);
         if (corsPolicy is not null) endpoint.RequireCors(corsPolicy);
-        if (server is { } document) endpoint.WithMetadata(new McpDiscovery.Export(path, document.Clone(), authorizationPolicy is not null));
+        if (server is { } document) endpoint.WithMetadata(new McpDiscovery.Export(path, document.Clone(), authorizationPolicy));
         if (authorizationPolicy is null) endpoint.AllowAnonymous();
         else endpoint.RequireAuthorization(authorizationPolicy);
 

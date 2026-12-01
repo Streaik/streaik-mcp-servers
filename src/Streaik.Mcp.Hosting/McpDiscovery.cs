@@ -15,10 +15,12 @@ public static class McpDiscovery
     public const string ServerSchema = "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json";
     private const string EntraProtectedRemotes = "net.streaik/entra-protected-remotes";
 
-    internal sealed record Export(string Path, JsonElement Server, bool EntraProtected);
+    internal sealed record Export(string Path, JsonElement Server, string? AuthorizationPolicy);
 
     /// <summary>Exports the mapped MCP transports using the current request's base URL. Discovery does not require transport credentials.</summary>
-    public static RouteHandlerBuilder MapStreaikMcpDiscovery(this WebApplication app)
+    /// <param name="app">The application hosting the MCP transports.</param>
+    /// <param name="entraAuthorizationPolicy">The policy whose endpoints accept an Entra-backed bearer token; omit to leave protected remotes headerless.</param>
+    public static RouteHandlerBuilder MapStreaikMcpDiscovery(this WebApplication app, string? entraAuthorizationPolicy = null)
     {
         var sources = ((IEndpointRouteBuilder)app).DataSources;
 
@@ -42,13 +44,16 @@ public static class McpDiscovery
                     return Results.Problem("The request host produces an MCP server name longer than 200 characters.", statusCode: StatusCodes.Status400BadRequest);
                 server["name"] = qualified;
                 var url = origin.Url + export.Path;
+                var protectedRemote = export.AuthorizationPolicy is not null;
+                var advertiseBearer = protectedRemote && export.AuthorizationPolicy == entraAuthorizationPolicy;
                 foreach (var node in server["remotes"]!.AsArray())
                 {
                     var remote = node!.AsObject();
                     remote["url"] = url;
-                    if (export.EntraProtected) remote.Remove("headers");
+                    if (advertiseBearer) remote["headers"] = EntraBearerHeaders();
+                    else if (protectedRemote) remote.Remove("headers");
                 }
-                if (export.EntraProtected)
+                if (protectedRemote)
                 {
                     if (server["_meta"] is not JsonObject meta) server["_meta"] = meta = new JsonObject();
                     meta[EntraProtectedRemotes] = new JsonArray(JsonValue.Create(url));
@@ -58,6 +63,25 @@ public static class McpDiscovery
             return Results.Json(new JsonObject { ["servers"] = servers, ["metadata"] = new JsonObject { ["count"] = servers.Count } });
         }).AllowAnonymous().RequireCors(policy => policy.AllowAnyOrigin().WithMethods("GET").AllowAnyHeader());
     }
+
+    private static JsonArray EntraBearerHeaders() => new(new JsonObject
+    {
+        ["name"] = "Authorization",
+        ["description"] = "Bearer access token accepted by this Microsoft Entra-protected MCP endpoint, not a provider API key.",
+        ["isRequired"] = true,
+        ["isSecret"] = true,
+        ["value"] = "Bearer {access_token}",
+        ["variables"] = new JsonObject
+        {
+            ["access_token"] = new JsonObject
+            {
+                ["description"] = "Paste the access token for this MCP endpoint, without the Bearer prefix.",
+                ["format"] = "string",
+                ["isRequired"] = true,
+                ["isSecret"] = true,
+            },
+        },
+    });
 
     private static DiscoveryBase? RequestBase(HttpRequest request)
     {

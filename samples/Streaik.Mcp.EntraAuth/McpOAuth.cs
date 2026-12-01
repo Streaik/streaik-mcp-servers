@@ -16,7 +16,7 @@ internal static class McpOAuth
     internal const string ExchangeGrant = "urn:ietf:params:oauth:grant-type:token-exchange";
     private const string AccessTokenType = "urn:ietf:params:oauth:token-type:access_token";
     private const string CodeGrant = "authorization_code";
-    private const string Policy = "StreaikMcpWrappedAccess";
+    internal const string Policy = "StreaikMcpWrappedAccess";
 
     internal static void AddMcpOAuth(this IServiceCollection services, EntraProfiles settings)
     {

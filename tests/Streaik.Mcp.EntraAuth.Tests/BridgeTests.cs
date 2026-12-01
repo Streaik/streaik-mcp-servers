@@ -61,10 +61,19 @@ public sealed partial class BridgeTests
                 var endpoint = $"{origin}/{path}";
                 var server = servers[endpoint];
                 Assert.Equal($"{dnsNamespace}/{name}", server.GetProperty("name").GetString());
-                Assert.False(server.GetProperty("remotes")[0].TryGetProperty("headers", out _));
+                var declaration = Assert.Single(server.GetProperty("remotes")[0].GetProperty("headers").EnumerateArray());
+                Assert.Equal("Authorization", declaration.GetProperty("name").GetString());
+                Assert.Equal("Bearer {access_token}", declaration.GetProperty("value").GetString());
+                Assert.True(declaration.GetProperty("isRequired").GetBoolean());
+                var tokenInput = Assert.Single(declaration.GetProperty("variables").EnumerateObject());
+                Assert.Equal("access_token", tokenInput.Name);
+                Assert.True(tokenInput.Value.GetProperty("isSecret").GetBoolean());
+                Assert.False(tokenInput.Value.TryGetProperty("default", out _));
                 Assert.Equal(endpoint, server.GetProperty("_meta").GetProperty(marker)[0].GetString());
             }
-            Assert.False(servers[origin + "/modelcontext-utils"].TryGetProperty("_meta", out _));
+            var anonymous = servers[origin + "/modelcontext-utils"];
+            Assert.False(anonymous.TryGetProperty("_meta", out _));
+            Assert.False(anonymous.GetProperty("remotes")[0].TryGetProperty("headers", out _));
         }
         using var rejected = await entra.McpAsync(Mail);
         Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
@@ -418,7 +427,7 @@ public sealed partial class BridgeTests
             app.UseAuthorization();
             app.MapMcpOAuth(settings);
             app.MapStreaikMcpAccessMetadata(graphObo: true);
-            app.MapStreaikMcpDiscovery();
+            app.MapStreaikMcpDiscovery(McpOAuth.Policy);
             if (settings.Servers.TryGetValue("google-images", out var images))
             app.MapGet("/delegated", async (string target, IMcpOnBehalfOf obo) =>
             {

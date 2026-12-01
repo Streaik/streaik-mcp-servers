@@ -52,5 +52,5 @@ if (bridge is not null)
 }
 else app.MapStreaikMcp();
 app.MapStreaikMcpAccessMetadata(graphObo: bridge is not null);
-app.MapStreaikMcpDiscovery();
+app.MapStreaikMcpDiscovery(bridge is not null ? McpOAuth.Policy : null);
 await app.RunAsync();
