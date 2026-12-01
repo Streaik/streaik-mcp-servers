@@ -15,6 +15,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers;
 
 namespace Streaik.Mcp.EntraAuth.Tests;
@@ -35,6 +36,33 @@ public sealed partial class BridgeTests
     private const string Mail = Base + "/microsoft-outlook-mail";
     private const string LegacyAudience = "api://legacy-mcp.test";
     private const string Inbox = "https://graph.microsoft.com/beta/me/mailFolders/Inbox/messages?$top=15&$select=id,subject,from,receivedDateTime,isRead";
+
+    [Fact]
+    public async Task Discovery_exports_mapped_routes_without_removing_transport_authentication()
+    {
+        const string marker = "net.streaik/entra-protected-remotes";
+        await using var entra = await Fixture.StartAsync();
+        var export = await entra.Client.GetFromJsonAsync<JsonElement>("/team/mcp/v0.1/servers");
+        var servers = export.GetProperty("servers").EnumerateArray().Select(entry => entry.GetProperty("server"))
+            .ToDictionary(server => server.GetProperty("remotes")[0].GetProperty("url").GetString()!);
+        Assert.Equal(servers.Count, export.GetProperty("metadata").GetProperty("count").GetInt32());
+        foreach (var endpoint in new[] { Default, Images, OtherDefault, Mail })
+        {
+            Assert.StartsWith("test.example.tools/", servers[endpoint].GetProperty("name").GetString());
+            Assert.False(servers[endpoint].GetProperty("remotes")[0].TryGetProperty("headers", out _));
+            Assert.Equal(endpoint, servers[endpoint].GetProperty("_meta").GetProperty(marker)[0].GetString());
+        }
+        Assert.False(servers[Base + "/modelcontext-utils"].TryGetProperty("_meta", out _));
+        using var rejected = await entra.McpAsync(Mail);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+
+        await using var header = await Fixture.StartAsync(headerAuth: true);
+        var headerListing = await header.Client.GetFromJsonAsync<JsonElement>("/v0.1/servers");
+        var remotes = headerListing.GetProperty("servers").EnumerateArray().Select(entry => entry.GetProperty("server").GetProperty("remotes")[0]).ToArray();
+        Assert.DoesNotContain(remotes, remote => remote.GetProperty("url").GetString()!.Contains("microsoft-", StringComparison.Ordinal));
+        var openai = Assert.Single(remotes, remote => remote.GetProperty("url").GetString()!.EndsWith("/openai-images", StringComparison.Ordinal));
+        Assert.Equal("Bearer {openai_api_key}", openai.GetProperty("headers")[0].GetProperty("value").GetString());
+    }
 
     [Fact]
     public async Task AllowlistedDirectV1BearerListsOutlookResourcesAndUsesOBO()
@@ -357,6 +385,7 @@ public sealed partial class BridgeTests
                 header.UseCors();
                 header.MapStreaikMcp();
                 header.MapStreaikMcpAccessMetadata(graphObo: false);
+                header.MapStreaikMcpDiscovery();
                 await header.StartAsync();
                 return new Fixture(header, new HttpClient { BaseAddress = new Uri(header.Urls.Single()) }, entra, downstream);
             }
@@ -374,6 +403,7 @@ public sealed partial class BridgeTests
             app.UseAuthorization();
             app.MapMcpOAuth(settings);
             app.MapStreaikMcpAccessMetadata(graphObo: true);
+            app.MapStreaikMcpDiscovery(settings.Origin + settings.Prefix);
             if (settings.Servers.TryGetValue("google-images", out var images))
             app.MapGet("/delegated", async (string target, IMcpOnBehalfOf obo) =>
             {

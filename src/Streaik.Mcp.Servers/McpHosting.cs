@@ -4,9 +4,9 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Mcp.Hosting;
 using Streaik.Providers;
 using Streaik.Providers.OpenAI;
 
@@ -14,8 +14,7 @@ namespace Streaik.Mcp.Servers;
 
 public static class McpHosting
 {
-    public const string ProtocolVersion = "2026-07-28";
-    private const string VersionHeader = "Mcp-Protocol-Version";
+    public const string ProtocolVersion = McpTransport.ProtocolVersion;
     private static readonly Dictionary<string, ServerDefinition> Implementations = new(StringComparer.Ordinal)
     {
         ["openai-images"] = new(_ => OpenAIImages.CreateTools(), OpenAIProvider.Id, "api.openai.com"),
@@ -67,29 +66,17 @@ public static class McpHosting
         services.AddHttpClient("mcp-anthropic", c => c.BaseAddress = new Uri("https://api.anthropic.com/"))
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).AddHttpMessageHandler(() => new ProviderErrors("Anthropic"));
         ResourceContentDecoding.AddServices(services);
-        services.AddMcpServer(options => options.ProtocolVersion = ProtocolVersion)
-            .WithRequestFilters(filters => filters.AddReadResourceFilter(ResourceContentDecoding.Filter))
-            .WithHttpTransport(options =>
-            {
-                options.SessionMode = HttpServerSessionMode.Stateless;
-                options.ConfigureSessionOptions = (context, session, _) =>
-                {
-                    var configure = context.GetEndpoint()?.Metadata.GetMetadata<Action<McpServerOptions>>()
-                        ?? throw new InvalidOperationException("No MCP server is mapped for the endpoint.");
-                    configure(session);
-                    return Task.CompletedTask;
-                };
-            });
+        services.AddStreaikMcpTransport()
+            .WithRequestFilters(filters => filters.AddReadResourceFilter(ResourceContentDecoding.Filter));
 
         var origins = configuration.GetSection("Mcp:BrowserOrigins").Get<string[]>() ?? [];
         services.AddCors(options => options.AddPolicy("StreaikMcp", policy => policy.WithOrigins(origins)
             .WithMethods("GET", "POST")
             .AllowAnyHeader() // SDK routing headers vary by method. CORS remains restricted to configured origins.
-            .WithExposedHeaders(VersionHeader, "WWW-Authenticate")));
+            .WithExposedHeaders(McpTransport.VersionHeader, "WWW-Authenticate")));
         return services;
     }
 
-    // Only transport routes are mapped here. Discovery is hosted separately.
     public static void MapStreaikMcp(this WebApplication app, string? authorizationPolicy = null,
         Action<string, IEndpointConventionBuilder>? configureServer = null)
     {
@@ -102,7 +89,7 @@ public static class McpHosting
                 !app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IMcpOnBehalfOf))))
                 throw new InvalidOperationException($"Managed MCP '{id}' requires Microsoft OAuth and Graph OBO configuration.");
 
-            var endpoint = MapServer(app, id, managed ? authorizationPolicy : null, session =>
+            var endpoint = app.MapStreaikMcpTransport($"/{id}", server.Catalog.Server, session =>
             {
                 session.ServerInfo = server.Catalog.CreateServerInfo();
                 session.ServerInstructions = server.Catalog.Instructions;
@@ -115,7 +102,8 @@ public static class McpHosting
                     session.Handlers = new McpServerHandlers { CompleteHandler = server.Implementation.Complete };
                     server.Prompts.Configure(session.Handlers);
                 }
-            }, allowAnonymous: !managed).WithMetadata(new ProviderEndpoint(server.Credentials, managed));
+            }, managed ? authorizationPolicy : null, "StreaikMcp")
+                .WithMetadata(new McpUsage.EndpointPath($"/{id}"), new ProviderEndpoint(server.Credentials, managed));
             configureServer?.Invoke(id, endpoint);
         }
     }
@@ -137,39 +125,9 @@ public static class McpHosting
         string authorizationPolicy, Action<McpServerOptions> configureSession)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(authorizationPolicy);
-        return MapServer(app, id, authorizationPolicy, configureSession);
-    }
-
-    private static IEndpointConventionBuilder MapServer(WebApplication app, string id, string? authorizationPolicy,
-        Action<McpServerOptions> configureSession, bool allowAnonymous = false)
-    {
         var path = $"/{id}";
-        var endpoint = app.MapMcp(path).WithMetadata(configureSession, new McpUsage.EndpointPath(path)).RequireCors("StreaikMcp");
-        if (allowAnonymous)
-            endpoint.AllowAnonymous();
-        else if (authorizationPolicy is not null)
-            endpoint.RequireAuthorization(authorizationPolicy);
-        endpoint.Add(builder =>
-        {
-            var next = builder.RequestDelegate!;
-            builder.RequestDelegate = async context =>
-            {
-                context.Response.Headers.CacheControl = "no-store";
-                if (HttpMethods.IsPost(context.Request.Method) &&
-                    (!context.Request.Headers.TryGetValue(VersionHeader, out var values) || values.Count != 1 || values[0] != ProtocolVersion))
-                {
-                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                    await context.Response.WriteAsJsonAsync(new
-                    {
-                        jsonrpc = "2.0", id = (object?)null,
-                        error = new { code = -32022, message = $"MCP protocol {ProtocolVersion} is required.", data = new { supported = new[] { ProtocolVersion } } }
-                    }, context.RequestAborted);
-                    return;
-                }
-                await next(context);
-            };
-        });
-        return endpoint;
+        return app.MapStreaikMcpTransport(path, McpCatalog.Servers.TryGetValue(id, out var entry) ? entry.Server : null,
+            configureSession, authorizationPolicy, "StreaikMcp").WithMetadata(new McpUsage.EndpointPath(path));
     }
 
     internal static bool IsManagedProviderRequest(HttpContext? context) =>

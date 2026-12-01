@@ -1,6 +1,7 @@
 using Azure.Identity;
 using Azure.Security.KeyVault.Secrets;
 using Streaik.Mcp.EntraAuth;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers;
 using Streaik.Telemetry;
 using Streaik.Telemetry.SqlServer;
@@ -51,4 +52,5 @@ if (bridge is not null)
 }
 else app.MapStreaikMcp();
 app.MapStreaikMcpAccessMetadata(graphObo: bridge is not null);
+app.MapStreaikMcpDiscovery(bridge is null ? null : bridge.Origin + bridge.Prefix);
 await app.RunAsync();

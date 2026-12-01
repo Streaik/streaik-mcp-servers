@@ -1,6 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Options;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers;
 
 // Only the test executable substitutes upstream HTTP. It never sends real provider requests.
@@ -11,22 +16,49 @@ builder.Configuration["Providers:openai:ApiKey"] = "server-openai";
 builder.Configuration["Providers:google:ApiKey"] = "server-google";
 builder.Configuration["Providers:anthropic:ApiKey"] = "server-anthropic";
 builder.Services.AddStreaikMcp(builder.Configuration, headerAuth: !delegated);
+if (delegated)
+{
+    builder.Services.AddAuthentication(FixtureBearer.Name).AddScheme<AuthenticationSchemeOptions, FixtureBearer>(FixtureBearer.Name, _ => { });
+    builder.Services.AddAuthorizationBuilder().AddPolicy(FixtureBearer.Name, policy => policy.RequireAuthenticatedUser());
+    builder.Services.AddSingleton<IMcpOnBehalfOf, NoDelegatedFiles>();
+}
 foreach (var provider in new[] { "openai", "mcp-google", "mcp-anthropic", "mcp-media" })
     builder.Services.AddHttpClient(provider).ConfigurePrimaryHttpMessageHandler(() => new FakeProvider(delegated ? "server" : "browser"));
 
 var app = builder.Build();
 app.UseCors();
 if (delegated)
-    app.Use(async (context, next) =>
-    {
-        // Stand-in for a validated caller token, not an Entra signing authority.
-        if (HttpMethods.IsPost(context.Request.Method) && context.Request.Headers.Authorization != "Bearer test-mcp-token")
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        else await next(context);
-    });
+{
+    app.UseAuthentication();
+    app.UseAuthorization();
+}
 app.MapGet("/healthz", () => Results.Ok()); // Playwright readiness probe; not part of the tool runtime.
-app.MapStreaikMcp();
+app.MapStreaikMcp(delegated ? FixtureBearer.Name : null);
+app.MapStreaikMcpDiscovery();
 await app.RunAsync();
+
+// Test-only equivalent of an already validated caller. Never contacts Entra or Graph.
+sealed class FixtureBearer(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    internal const string Name = "FixtureBearer";
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(
+        Request.Headers.Authorization == "Bearer test-mcp-token"
+            ? AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(Name)), Name))
+            : AuthenticateResult.NoResult());
+
+    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    {
+        Response.Headers.WWWAuthenticate = "Bearer";
+        return base.HandleChallengeAsync(properties);
+    }
+}
+
+sealed class NoDelegatedFiles : IMcpOnBehalfOf
+{
+    public Task<string> GetAccessTokenAsync(string target, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("The browser fixture does not access downstream resources.");
+}
 
 sealed class FakeProvider(string mode) : HttpMessageHandler
 {
