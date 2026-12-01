@@ -17,25 +17,7 @@ if (configuration["KeyVault:VaultUri"] is { Length: > 0 } vaultUri)
         vault.UserInfo.Length != 0 || vault.Query.Length != 0 || vault.Fragment.Length != 0)
         throw new InvalidOperationException("KeyVault:VaultUri must be an HTTPS vault origin.");
 
-    var azureAd = configuration.GetSection("AzureAd");
-
-    var tenantId = azureAd["TenantId"];
-    var clientId = azureAd["ClientId"];
-    var clientSecret = azureAd["ClientSecret"];
-
-    if (string.IsNullOrWhiteSpace(tenantId)
-        || string.IsNullOrWhiteSpace(clientId)
-        || string.IsNullOrWhiteSpace(clientSecret))
-        throw new InvalidOperationException(
-            "Key Vault requires AzureAd credentials.");
-
-    var secrets = new SecretClient(
-        vault,
-        new ClientSecretCredential(tenantId, clientId, clientSecret),
-        new SecretClientOptions
-        {
-            Diagnostics = { IsLoggingContentEnabled = false }
-        });
+    var secrets = new SecretClient(vault, new DefaultAzureCredential());
 
     var keys = new Dictionary<string, string?>();
     foreach (var (provider, name) in secretNames)
