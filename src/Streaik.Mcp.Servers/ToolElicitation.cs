@@ -8,11 +8,11 @@ internal static class ToolElicitation
 {
     // Null means the client did not advertise form support. A rejected response never falls back.
     internal static IDictionary<string, JsonElement>? ElicitForm(this RequestContext<CallToolRequestParams> context,
-        string key, string message, ElicitRequestParams.RequestSchema schema, CancellationToken ct)
+        string key, string message, ElicitRequestParams.RequestSchema schema, CancellationToken ct, string? stateSuffix = null)
     {
         ct.ThrowIfCancellationRequested();
         var call = context.Params!;
-        var state = $"elicit:{call.Name}:{key}";
+        var state = $"elicit:{call.Name}:{key}{stateSuffix}";
         if (call.RequestState is not null || call.InputResponses is not null)
         {
             if (call.RequestState != state || call.InputResponses?.TryGetValue(key, out var response) != true || response is null)

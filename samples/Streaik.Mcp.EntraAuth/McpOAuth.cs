@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Primitives;
 using Streaik.Mcp.Servers;
+using Streaik.Mcp.Servers.MicrosoftGraph;
 
 namespace Streaik.Mcp.EntraAuth;
 
@@ -27,7 +28,10 @@ internal static class McpOAuth
         services.AddSingleton<IEntraTokens, EntraTokens>();
         services.AddScoped<IMcpOnBehalfOf, McpOnBehalfOf>();
         if (settings.Servers.Keys.Any(id => GraphMcp.Find(id) is not null))
+        {
             GraphReads.Add(services);
+            MicrosoftGraphTools.AddServices(services);
+        }
         services.AddHttpClient(EntraTokens.HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);

@@ -51,6 +51,17 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
         return new ImageInput(mime!, await DownloadAsync(Drive(item), Id(item), ImageInputs.MaxImageBytes, ct));
     }
 
+    // The tool token comes only from the protected Graph route. Do not change provider-mode authorization.
+    internal async Task<(string Name, string Mime, byte[] Bytes)> ReadOutlookFileAsync(string url, int limit, string toolToken, CancellationToken ct)
+    {
+        if (url.Length > 4096 || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || !SafeWebUrl(uri) ||
+            !(IsMicrosoftHost(uri) || uri.IdnHost.Equals("onedrive.live.com", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("Supply an HTTPS OneDrive or SharePoint file link.");
+        var item = await ResolveAsync(uri, ct, toolToken);
+        if (!IsObject(item, "file")) throw new ArgumentException("The Microsoft link must point to a file.");
+        return (Name(item), FileMime(item)!, await DownloadAsync(Drive(item), Id(item), limit, ct, toolToken));
+    }
+
     internal async Task<ImageFolder?> PrepareImageDestinationAsync(string? folderUrl, CancellationToken ct)
     {
         await AuthorizeAsync(ct);
@@ -142,18 +153,18 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
         return IsObject(folder, "folder") ? folder : throw new ArgumentException("The Microsoft link must point to a folder.");
     }
 
-    private async Task<JsonElement> ResolveAsync(Uri uri, CancellationToken ct)
+    private async Task<JsonElement> ResolveAsync(Uri uri, CancellationToken ct, string? toolToken = null)
     {
-        if (!TryMicrosoftUrl(uri.AbsoluteUri, out _)) throw new ArgumentException("Supply an HTTPS SharePoint or OneDrive file link.");
+        if (toolToken is null && !TryMicrosoftUrl(uri.AbsoluteUri, out _)) throw new ArgumentException("Supply an HTTPS SharePoint or OneDrive file link.");
         var share = "u!" + Convert.ToBase64String(Encoding.UTF8.GetBytes(uri.AbsoluteUri)).TrimEnd('=').Replace('/', '_').Replace('+', '-');
-        return await JsonAsync(HttpMethod.Get, new Uri(Graph, $"v1.0/shares/{share}/driveItem"), ct);
+        return await JsonAsync(HttpMethod.Get, new Uri(Graph, $"v1.0/shares/{share}/driveItem"), ct, toolToken: toolToken);
     }
 
-    private async Task<byte[]> DownloadAsync(string drive, string item, int limit, CancellationToken ct)
+    private async Task<byte[]> DownloadAsync(string drive, string item, int limit, CancellationToken ct, string? toolToken = null)
     {
         if (limit <= 0) throw new ArgumentException("The files exceed the upload size limit.");
         using var timeout = Deadline(ct);
-        using var graph = await SendAsync(HttpMethod.Get, new Uri(Graph, $"v1.0/drives/{drive}/items/{item}/content"), timeout.Token);
+        using var graph = await SendAsync(HttpMethod.Get, new Uri(Graph, $"v1.0/drives/{drive}/items/{item}/content"), timeout.Token, toolToken: toolToken);
         if (graph.StatusCode is not (HttpStatusCode.Found or HttpStatusCode.TemporaryRedirect))
         {
             DemandSuccess(graph);
@@ -162,7 +173,8 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
 
         // Only Graph can provide the preauthenticated URL. Do not follow further redirects or attach any headers from Graph.
         if (graph.Headers.Location is not { IsAbsoluteUri: true } location || !SafeWebUrl(location) ||
-            !location.IdnHost.EndsWith(".sharepoint.com", StringComparison.OrdinalIgnoreCase))
+            !(location.IdnHost.EndsWith(".sharepoint.com", StringComparison.OrdinalIgnoreCase) ||
+              (toolToken is not null && location.IdnHost.EndsWith(".files.1drv.com", StringComparison.OrdinalIgnoreCase))))
             throw new DelegatedFileException("Microsoft Graph returned an unsupported file download URL.");
         using var client = clients.CreateClient(DownloadClient);
         using var response = await client.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -170,22 +182,22 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
         return await ImageInputs.ReadBoundedAsync(response.Content, limit, timeout.Token);
     }
 
-    private async Task<JsonElement> JsonAsync(HttpMethod method, Uri uri, CancellationToken ct, HttpContent? content = null)
+    private async Task<JsonElement> JsonAsync(HttpMethod method, Uri uri, CancellationToken ct, HttpContent? content = null, string? toolToken = null)
     {
         using var timeout = Deadline(ct);
-        using var response = await SendAsync(method, uri, timeout.Token, content);
+        using var response = await SendAsync(method, uri, timeout.Token, content, toolToken);
         DemandSuccess(response);
         using var json = JsonDocument.Parse(await ImageInputs.ReadBoundedAsync(response.Content, 512 * 1024, timeout.Token));
         return json.RootElement.Clone();
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, CancellationToken ct, HttpContent? content = null)
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, CancellationToken ct, HttpContent? content = null, string? toolToken = null)
     {
         if (!SafeWebUrl(uri) || uri.IdnHost != Graph.Host) throw new DelegatedFileException("Invalid Microsoft Graph endpoint.");
-        await AuthorizeAsync(ct);
+        if (toolToken is null) await AuthorizeAsync(ct);
         using var client = clients.CreateClient(GraphClient);
         using var request = new HttpRequestMessage(method, uri) { Content = content };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", toolToken ?? token);
         return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
     }
 

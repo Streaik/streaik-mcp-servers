@@ -10,6 +10,7 @@
     <EmbeddedResource Include="../../../streaik-mcp-catalog/servers/*.json" LogicalName="Streaik.Mcp.Catalog.%(Filename)%(Extension)" />
     <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
     <PackageReference Include="MimeKit" Version="5.0.0" />
+    <PackageReference Include="Microsoft.Graph.Beta" Version="6.11.2-preview" />
     <ProjectReference Include="../Streaik.Mcp.Hosting/Streaik.Mcp.Hosting.csproj" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="RESTCountries.NET" Version="3.6.1" />

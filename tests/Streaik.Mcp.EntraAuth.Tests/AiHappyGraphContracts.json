@@ -1,0 +1,49 @@
+{
+  "microsoft-outlook-mail": {
+    "graph_mail_add_category": "b2a77b05d85a479e6c48759b1ef55e1b2f7ed27fb0d447e270693fa3f61cd6ad",
+    "graph_outlook_mail_add_draft_attachment": "1be41e26d3ef3e99ea71b21f6f15e240dde25bb8a5135a0b1bbcdc23d1690950",
+    "graph_outlook_mail_copy_message": "5e23d6209c18277600c373e8bc22c2c62fce123cc02a36dc2754e55e3711810a",
+    "graph_outlook_mail_create_draft": "7a04ff2ae3d9b9fe1b7b485e1d58916467bd3e52a438a5ce7fbbc64cc699dd81",
+    "graph_outlook_mail_create_folder": "f6c75a1265a970a7b487861c462a505ee5fbc9e08543d124f48d33dff6557264",
+    "graph_outlook_mail_create_forward_draft": "08afde63becd935b7fc1067b829ca84ba629149f1969613e22a92144ad13f25b",
+    "graph_outlook_mail_create_reply_draft": "cd63356aebfd1f468544db9763a06b9ed52e43fa71530795418e8c131dff2ddd",
+    "graph_outlook_mail_delete_draft": "1f63ee60476af8057c4c31c15985ede4aa0e3e5aac57765544044f494e392813",
+    "graph_outlook_mail_delete_draft_attachment": "2cde2a5d338689d15d8a9309a56e82200f013b6f268043669dc35615aa38ce42",
+    "graph_outlook_mail_delete_folder": "26c62d743eeeb139f43d4cad3699ecb9f7c83025874fe6e7a142b13abd760e7b",
+    "graph_outlook_mail_delete_message": "f858d28231c967f00744dcbe7e327414c1ccdfc5aad54b25164ce136b9351ed6",
+    "graph_outlook_mail_filter": "7791eb77dc5947cd242929227062dc7fa1206c6666b98ee50266f953e385f285",
+    "graph_outlook_mail_flag_mail": "cdec1e2ce166756e39023b8f4f7bac0fb7b595fff96c961cc9ad63105a7e7c5a",
+    "graph_outlook_mail_forward_message": "ece7b742f253e92f86819564b1fb9c112482a3595b7640765b1845f355fa464e",
+    "graph_outlook_mail_move_to_folder": "436a99eb0c5235f8fc34a5848a138905deb3860eb020a8a1802f768c793d9e52",
+    "graph_outlook_mail_rename_folder": "e345a213cce3dbbdf3143cd9897d1769918b87892c8072124d28a52be4b06e0a",
+    "graph_outlook_mail_reply": "7610c7fc8cf768846c8a2a95834416aab3084ce3d3c52e9b66e54e33341011a6",
+    "graph_outlook_mail_search": "30da52a5e993c8aeb1da5151af38ddbf6b1373a8ecc27998ee8fc685bb6ec967",
+    "graph_outlook_mail_send_draft": "0c17c6e43e1521be35657e3f120ea628bd0642bfcf184c6369842d1bdb6684b4",
+    "graph_outlook_mail_send_mail": "449fde9177509bebca015d80e999a08e673f0dd53637f87a08bb71a937a99d3c",
+    "graph_outlook_mail_update_draft": "80f6f913ef8eeb430ed459652482e984ca2c6140e7f6c2df3d82bfc123a4b980",
+    "graph_outlook_mail_update_message_state": "900b2f389098d1a1af7168917263eaa9137bc0ca6595b0ab739b494cafcd5028"
+  },
+  "microsoft-outlook-calendar": {
+    "graph_outlook_calendar_add_event_attachment": "e481709a1bc76a65ef4a1067352341ec040849b34a567f85a4290c1a607d6f06",
+    "graph_outlook_calendar_create_calendar": "e53857d629348cd3a2c64f084bdcae7e754492df2c582ecc29fa03d1044f21c3",
+    "graph_outlook_calendar_create_calendar_event": "730c8ffd737a7bc8c67f01d61e9129984d939c47706fb647040d8a30bd8ebe57",
+    "graph_outlook_calendar_create_group": "780a1b225103a112857a20cd35ecad1b01f1b23779137c05ff7e9bff79b87f3d",
+    "graph_outlook_calendar_delete_calendar": "6e56f218d4cd5c77e1922a603e8f13d9d38d26f0ec19778f05de6d9e0b628ef6",
+    "graph_outlook_calendar_delete_event": "6692ee2d9cf8996d20ebde701e9305bb23f6bdb768e551f6c4fb1c9c7390b581",
+    "graph_outlook_calendar_delete_event_attachment": "0c17a1060e83e062f8f5ced36b96f613684c44259ed3b67c6de56965914fabef",
+    "graph_outlook_calendar_delete_group": "46bedb32a5d8c502fadbf33f77b241555018920f14a902cd42a7f82d3ef73b3f",
+    "graph_outlook_calendar_rename_group": "2410d33ecb59a846b5b6a284ed3c24981cf46c4370a7e8c560391f84fcdb01f2",
+    "graph_outlook_calendar_update_calendar": "2cf9abd09afd0bde5e5035aaf57903064bde4b1965f62c4f7f50f1d73cb0687d",
+    "graph_outlook_calendar_update_event": "a8544fb439673ffdbf982486a61e2bf5a42df1065125b3f36a12780e1b923dc9"
+  },
+  "microsoft-onenote": {
+    "graph_onenote_copy_notebook": "58dfc53dfa1beab002384a2dc10a25e147e75e90db10a2bc3b8db6382960f6ff",
+    "graph_onenote_create_notebook": "6222f16b5ae99dcb0398812e6b177e86bb95a63edd61835a07e14e99ebe265e2",
+    "graph_onenote_create_page": "ad834678dccd051f71d3bfa5f3bd858a796dbb21f048c75b319b976609d30fee",
+    "graph_onenote_create_section": "2a7baa29b5581533906953cfecdf061def93733125c968c25dcbd708230fedc3",
+    "graph_onenote_delete_page": "4a5ed1724143f5a8b6e848f2e4cff01f924dba1f17381495f7f303035cccc2f0",
+    "graph_onenote_rename_notebook": "6edf1b75a9395521621462c70f4cc53fc99c6ca45930c21b0e1394548ea3742d",
+    "graph_onenote_rename_section": "d5306a64efd4f207bc599d1e96e9fd725711c4a790ecf8a46fb1d87f07b57b98",
+    "graph_onenote_update_page_content": "e30126f6f8bf67fc764ac40fc5c25b36a3456176b1b4721f6d69d6a08e64ab0d"
+  }
+}

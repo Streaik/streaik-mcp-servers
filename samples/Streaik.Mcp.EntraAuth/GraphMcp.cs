@@ -4,6 +4,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Streaik.Mcp.Servers;
+using Streaik.Mcp.Servers.MicrosoftGraph;
 
 namespace Streaik.Mcp.EntraAuth;
 
@@ -34,6 +35,7 @@ internal sealed class GraphMcp
     internal void Configure(McpServerOptions session)
     {
         session.ServerInfo = _entry.CreateServerInfo();
+        session.ToolCollection = MicrosoftGraphTools.Create(_entry.Id, session.ServerInfo.Icons);
         // Handlers preserve order and multiple catalog entries with the same URI template.
         session.Handlers = new McpServerHandlers
         {

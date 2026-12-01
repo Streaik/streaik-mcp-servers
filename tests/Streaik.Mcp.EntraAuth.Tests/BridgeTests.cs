@@ -164,7 +164,7 @@ public sealed partial class BridgeTests
         var capabilities = discovered.GetProperty("capabilities");
         Assert.True(capabilities.TryGetProperty("resources", out _));
         Assert.Equal(definition.GetProperty("prompts").GetArrayLength() > 0, capabilities.TryGetProperty("prompts", out _));
-        Assert.False(capabilities.TryGetProperty("tools", out _));
+        Assert.True(capabilities.TryGetProperty("tools", out _));
         foreach (var (method, property) in new[] { ("resources/list", "resources"), ("resources/templates/list", "resourceTemplates") })
         {
             var result = (await ReadRpc(await host.McpAsync(endpoint, token, method))).GetProperty("result");
@@ -377,7 +377,8 @@ public sealed partial class BridgeTests
         internal FakeGraph Graph { get; } = graph;
 
         internal static async Task<Fixture> StartAsync(bool bridge = true, bool headerAuth = false, bool directV1 = false,
-            Dictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null, bool forwardScheme = false)
+            Dictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null, bool forwardScheme = false,
+            HttpMessageHandler? graphTools = null)
         {
             var entra = new FakeEntra();
             var downstream = new FakeGraph();
@@ -417,6 +418,8 @@ public sealed partial class BridgeTests
             builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
             builder.Services.AddHttpClient(EntraTokens.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => entra);
             builder.Services.AddHttpClient(GraphReads.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => downstream);
+            builder.Services.AddHttpClient(Streaik.Mcp.Servers.MicrosoftGraph.MicrosoftGraphTools.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => graphTools ?? new ToolGraphStub(_ => throw new InvalidOperationException("Unexpected outbound Graph tool call.")));
             var app = builder.Build();
             if (forwardScheme)
                 app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto });
