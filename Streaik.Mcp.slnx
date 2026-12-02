@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Streaik.Mcp.Hosting/Streaik.Mcp.Hosting.csproj" />
+    <Project Path="src/Streaik.Mcp.Servers/Streaik.Mcp.Servers.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Streaik.Mcp.EntraAuth/Streaik.Mcp.EntraAuth.csproj" />
+    <Project Path="samples/Streaik.Mcp.HeaderAuth/Streaik.Mcp.HeaderAuth.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Streaik.Mcp.EntraAuth.Tests/Streaik.Mcp.EntraAuth.Tests.csproj" />
+    <Project Path="tests/Streaik.Mcp.Servers.Tests/Streaik.Mcp.Servers.Tests.csproj" />
+    <Project Path="tests/Streaik.Mcp.TestHost/Streaik.Mcp.TestHost.csproj" />
+  </Folder>
+</Solution>
