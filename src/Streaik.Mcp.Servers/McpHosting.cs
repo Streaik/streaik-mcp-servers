@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Streaik.Mcp.Hosting;
+using Streaik.Mcp.Servers.Rijksoverheid;
 using Streaik.Providers;
 using Streaik.Providers.OpenAI;
 
@@ -22,6 +23,12 @@ public static class McpHosting
         ["anthropic-skills"] = new(AnthropicSkills.CreateTools, "anthropic", "api.anthropic.com"),
         ["github-rest-countries"] = new(_ => RestCountries.CreateTools(), Complete: RestCountries.Complete),
         ["modelcontext-utils"] = new(_ => ModelContextUtils.CreateTools()),
+        [OmgevingswetClient.InformationServer] = new(_ => LocalToolSupport.CreateTools(typeof(OmgevingsinformatieTools)),
+            OmgevingswetClient.InformationServer, OmgevingswetClient.InformationApi.Host, HeaderOnly: true,
+            ReadResource: (request, ct) => OmgevingswetClient.ReadResourceAsync(OmgevingswetClient.InformationServer, request, ct)),
+        [OmgevingswetClient.PlansServer] = new(_ => LocalToolSupport.CreateTools(typeof(RuimtelijkePlannenTools)),
+            OmgevingswetClient.PlansServer, OmgevingswetClient.PlansApi.Host, HeaderOnly: true,
+            ReadResource: (request, ct) => OmgevingswetClient.ReadResourceAsync(OmgevingswetClient.PlansServer, request, ct)),
     };
 
     private static readonly ServerEntry[] Servers = McpCatalog.Servers.Values.Where(entry => entry.Obo is null)
@@ -34,11 +41,14 @@ public static class McpHosting
             if (implementation.Provider is { } provider)
             {
                 var header = entry.Server.GetProperty("remotes")[0].GetProperty("headers")[0];
+                var format = header.TryGetProperty("value", out var value) ? value.GetString() : null;
+                var separator = format?.IndexOf(' ') ?? -1;
                 credentials = new(entry.Id, provider, implementation.ProviderHost!, header.GetProperty("name").GetString()!,
-                    header.TryGetProperty("value", out var format) ? format.GetString()!.Split(' ')[0] : null);
+                    separator > 0 ? format![..separator] : null, implementation.HeaderOnly);
             }
 
-            return new ServerEntry(entry, implementation, credentials, new CatalogPrompts(entry));
+            return new ServerEntry(entry, implementation, credentials, new CatalogPrompts(entry),
+                implementation.ReadResource is null ? null : new CatalogResources(entry, implementation.ReadResource));
         }).ToArray();
 
     public static IReadOnlyList<string> ServerIds { get; } = Array.AsReadOnly(Servers.Select(server => server.Catalog.Id).ToArray());
@@ -65,6 +75,13 @@ public static class McpHosting
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).AddHttpMessageHandler(() => new ProviderErrors("Google"));
         services.AddHttpClient("mcp-anthropic", c => c.BaseAddress = new Uri("https://api.anthropic.com/"))
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).AddHttpMessageHandler(() => new ProviderErrors("Anthropic"));
+        services.AddScoped<OmgevingswetClient>();
+        services.AddHttpClient(OmgevingswetClient.ClientName, c =>
+            {
+                c.Timeout = TimeSpan.FromSeconds(30);
+                c.MaxResponseContentBufferSize = 32 * 1024 * 1024;
+            })
+            .ConfigurePrimaryHttpMessageHandler(ProviderHandler).RedactLoggedHeaders(_ => true);
         ResourceContentDecoding.AddServices(services);
         services.AddStreaikMcpTransport()
             .WithRequestFilters(filters => filters.AddReadResourceFilter(ResourceContentDecoding.Filter));
@@ -94,13 +111,14 @@ public static class McpHosting
                 session.ServerInfo = server.Catalog.CreateServerInfo();
                 session.ServerInstructions = server.Catalog.Instructions;
                 session.ToolCollection = server.Implementation.CreateTools(managed);
-                if (server.Credentials is null)
+                if (server.Credentials is null or { HeaderOnly: true })
                     foreach (var tool in session.ToolCollection)
                         if (tool.ProtocolTool.Icons is not { Count: > 0 }) tool.ProtocolTool.Icons = session.ServerInfo.Icons;
-                if (server.Prompts.Any || server.Implementation.Complete is not null)
+                if (server.Prompts.Any || server.Implementation.Complete is not null || server.Resources is not null)
                 {
                     session.Handlers = new McpServerHandlers { CompleteHandler = server.Implementation.Complete };
                     server.Prompts.Configure(session.Handlers);
+                    server.Resources?.Configure(session.Handlers);
                 }
             }, managed ? authorizationPolicy : null, "StreaikMcp")
                 .WithMetadata(new McpUsage.EndpointPath($"/{id}"), new ProviderEndpoint(server.Credentials, managed));
@@ -153,9 +171,11 @@ public static class McpHosting
     }
 
     private sealed record ServerDefinition(Func<bool, McpServerPrimitiveCollection<McpServerTool>> CreateTools, string? Provider = null, string? ProviderHost = null,
-        McpRequestHandler<CompleteRequestParams, CompleteResult>? Complete = null);
+        McpRequestHandler<CompleteRequestParams, CompleteResult>? Complete = null, bool HeaderOnly = false,
+        McpRequestHandler<ReadResourceRequestParams, ReadResourceResult>? ReadResource = null);
 
     private sealed record ProviderEndpoint(ProviderBinding? Binding, bool Managed);
 
-    private sealed record ServerEntry(McpCatalog.Entry Catalog, ServerDefinition Implementation, ProviderBinding? Credentials, CatalogPrompts Prompts);
+    private sealed record ServerEntry(McpCatalog.Entry Catalog, ServerDefinition Implementation, ProviderBinding? Credentials, CatalogPrompts Prompts,
+        CatalogResources? Resources);
 }

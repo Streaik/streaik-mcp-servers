@@ -13,6 +13,7 @@ public sealed class McpProviderAccess
         if (headerAuth) return;
         foreach (var binding in bindings)
         {
+            if (binding.HeaderOnly) continue;
             var key = configuration[$"Providers:{binding.Provider}:ApiKey"] ??
                 configuration[$"{binding.Provider.ToUpperInvariant()}_API_KEY"];
             if (string.IsNullOrWhiteSpace(key))
@@ -33,7 +34,7 @@ public sealed class McpProviderAccess
     internal string? GetKey(string serverId) => keys.GetValueOrDefault(serverId);
 }
 
-internal sealed record ProviderBinding(string ServerId, string Provider, string Host, string Header, string? Scheme)
+internal sealed record ProviderBinding(string ServerId, string Provider, string Host, string Header, string? Scheme, bool HeaderOnly = false)
 {
     internal static bool IsKey(string? value) => value is { Length: > 0 and <= 4096 } &&
         value.All(c => c is > ' ' and < '\u007f' and not ',');
