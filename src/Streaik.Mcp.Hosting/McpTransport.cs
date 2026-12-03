@@ -63,6 +63,13 @@ public static class McpTransport
         return MapTransport(app, path, null, configureSession, authorizationPolicy, corsPolicy);
     }
 
+    /// <summary>Maps a protected MCP transport whose concrete paths and server documents are resolved at discovery time.</summary>
+    public static IEndpointConventionBuilder MapStreaikMcpTransport(this WebApplication app, string path,
+        Func<HttpContext, McpServerOptions, CancellationToken, Task> configureSession, string authorizationPolicy, string? corsPolicy,
+        Func<HttpContext, IAsyncEnumerable<(string Path, JsonElement Server)>> discover) =>
+        app.MapStreaikMcpTransport(path, configureSession, authorizationPolicy, corsPolicy)
+            .WithMetadata(new McpDiscovery.ExportSource(discover, authorizationPolicy));
+
     private static IEndpointConventionBuilder MapTransport(WebApplication app, string path, JsonElement? server,
         object configureSession, string? authorizationPolicy, string? corsPolicy)
     {

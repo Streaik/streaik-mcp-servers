@@ -16,6 +16,7 @@ public static class McpDiscovery
     private const string EntraProtectedRemotes = "net.streaik/entra-protected-remotes";
 
     internal sealed record Export(string Path, JsonElement Server, string? AuthorizationPolicy);
+    internal sealed record ExportSource(Func<HttpContext, IAsyncEnumerable<(string Path, JsonElement Server)>> Read, string AuthorizationPolicy);
 
     /// <summary>Exports the mapped MCP transports using the current request's base URL. Discovery does not require transport credentials.</summary>
     /// <param name="app">The application hosting the MCP transports.</param>
@@ -24,18 +25,21 @@ public static class McpDiscovery
     {
         var sources = ((IEndpointRouteBuilder)app).DataSources;
 
-        return app.MapGet(Route, (HttpContext context) =>
+        return app.MapGet(Route, async (HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             var origin = RequestBase(context.Request);
             if (origin is null)
                 return Results.Problem("MCP discovery requires a valid HTTPS request URL (HTTP is allowed on loopback only).", statusCode: StatusCodes.Status400BadRequest);
 
-            var entries = sources.SelectMany(source => source.Endpoints)
-                .Select(endpoint => endpoint.Metadata.GetMetadata<Export>()).OfType<Export>()
-                .DistinctBy(entry => entry.Path).OrderBy(entry => entry.Path, StringComparer.Ordinal);
+            var endpoints = sources.SelectMany(source => source.Endpoints).ToArray();
+            var entries = endpoints.Select(endpoint => endpoint.Metadata.GetMetadata<Export>()).OfType<Export>().ToList();
+            foreach (var source in endpoints.Select(endpoint => endpoint.Metadata.GetMetadata<ExportSource>()).OfType<ExportSource>().Distinct())
+                await foreach (var (path, server) in source.Read(context))
+                    entries.Add(new Export(path, server, source.AuthorizationPolicy));
+
             var servers = new JsonArray();
-            foreach (var export in entries)
+            foreach (var export in entries.DistinctBy(entry => entry.Path).OrderBy(entry => entry.Path, StringComparer.Ordinal))
             {
                 var server = JsonNode.Parse(export.Server.GetRawText())!.AsObject();
                 var name = server["name"]!.GetValue<string>().Split('/')[^1];

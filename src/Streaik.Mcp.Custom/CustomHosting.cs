@@ -22,7 +22,10 @@ public static class CustomHosting
 {
     public const string ContentEditor = "/custom-mcp-editor";
     public const string SecurityEditor = "/custom-mcp-security-editor";
-    public const string ReleaseRoute = "/custom/{id}/{version}";
+    private const string ReleasePrefix = "/custom";
+    public const string ReleaseRoute = ReleasePrefix + "/{id}/{version}";
+
+    internal static string ReleasePath(string id, string version) => $"{ReleasePrefix}/{id}/{version}";
 
     public static bool IsResourcePath(string? path) => path is ContentEditor or SecurityEditor ||
         (path?.Split('/') is ["", "custom", var id, var version] && CustomDefinition.IsId(id) && CustomDefinition.IsVersion(version));
@@ -43,7 +46,7 @@ public static class CustomHosting
         {
             ConfigureRelease(session, (CustomDefinition)context.Items[typeof(CustomDefinition)]!);
             return Task.CompletedTask;
-        }, authorizationPolicy, corsPolicy);
+        }, authorizationPolicy, corsPolicy, CustomDiscovery.ReadAsync);
         configureAuthentication?.Invoke(release);
         release.Add(builder =>
         {

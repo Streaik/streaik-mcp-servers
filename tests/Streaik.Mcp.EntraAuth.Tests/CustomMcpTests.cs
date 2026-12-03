@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -9,6 +10,96 @@ namespace Streaik.Mcp.EntraAuth.Tests;
 
 public sealed partial class BridgeTests
 {
+    [Fact]
+    public async Task Discovery_exports_current_custom_releases_without_changing_transport_access()
+    {
+        const string listingPath = "/team/mcp/v0.1/servers";
+        const string authority = "tools.example.test";
+        const string origin = "https://" + authority + "/team/mcp";
+        const string marker = "net.streaik/entra-protected-remotes";
+        const string ownerOnly = "openai-images";
+        const string iconUrl = "https://assets.example.test/custom.png";
+        const string privateInstructions = "Not catalog metadata.";
+        var store = new MemoryCustomStore();
+        var owner = Guid.Parse(User);
+        var tenant = Guid.Parse(Tenant);
+        var group = Guid.NewGuid();
+        var first = await Put(ownerOnly, "1.0.0");
+        var next = await Put(ownerOnly, "1.1.0");
+        await store.SaveAsync(ownerOnly, new(tenant, [owner], [], false, false, new("1.1.0", next), "1.0.0", new() { ["1.0.0"] = first }), null, default);
+        var groupHash = await Put("group-only", "1.0.0");
+        await store.SaveAsync("group-only", new(tenant, [owner], [group], false, false, null, "1.0.0", new() { ["1.0.0"] = groupHash }), null, default);
+        var hiddenHash = await Put("hidden-release", "1.0.0");
+        await store.SaveAsync("hidden-release", new(tenant, [owner], [], true, true, null, "1.0.0", new() { ["1.0.0"] = hiddenHash }), null, default);
+        var draftHash = await Put("draft-only", "1.0.0");
+        await store.SaveAsync("draft-only", new(tenant, [owner], [], true, false, new("1.0.0", draftHash), null, []), null, default);
+
+        await using var host = await Fixture.StartAsync(forwardScheme: true, customStore: store,
+            overrides: new() { ["ConnectionStrings:CustomMcp"] = "UseDevelopmentStorage=true" });
+        var initial = await ReadCatalog();
+        var path = $"/custom/{ownerOnly}/1.0.0";
+        var server = initial[origin + path];
+        Assert.Equal("test.example.tools/custom.openai-images", server.GetProperty("name").GetString());
+        Assert.Equal("Custom images", server.GetProperty("title").GetString());
+        Assert.Equal("Custom MCP server.", server.GetProperty("description").GetString());
+        Assert.Equal("1.0.0", server.GetProperty("version").GetString());
+        Assert.Equal(iconUrl, Assert.Single(server.GetProperty("icons").EnumerateArray()).GetProperty("src").GetString());
+        Assert.False(server.TryGetProperty("websiteUrl", out _));
+        var remote = Assert.Single(server.GetProperty("remotes").EnumerateArray());
+        Assert.Equal("streamable-http", remote.GetProperty("type").GetString());
+        Assert.True(JsonElement.DeepEquals(initial[origin + "/openai-images"].GetProperty("remotes")[0].GetProperty("headers"), remote.GetProperty("headers")));
+        Assert.Equal(origin + path, Assert.Single(server.GetProperty("_meta").GetProperty(marker).EnumerateArray()).GetString());
+        Assert.False(initial[origin + "/modelcontext-utils"].GetProperty("remotes")[0].TryGetProperty("headers", out _));
+        Assert.False(initial[origin + "/modelcontext-utils"].TryGetProperty("_meta", out _));
+        Assert.Equal(new[] { origin + "/custom/group-only/1.0.0", origin + path }, CustomUrls(initial));
+
+        using var anonymous = await host.McpAsync(Base + path, method: "server/discover");
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        var otherUser = host.Entra.Jwt(DefaultApp, Spa, user: Guid.NewGuid().ToString(), groups: [group.ToString()]);
+        var wrapped = await ReadWrapped(await host.TokenAsync("default", Exchange(otherUser, Base + path)));
+        using var rejected = await host.McpAsync(Base + path, wrapped, "server/discover");
+        Assert.Equal(HttpStatusCode.NotFound, rejected.StatusCode);
+
+        var (manifest, etag) = (await store.GetAsync(ownerOnly, default))!.Value;
+        await store.SaveAsync(ownerOnly, manifest with
+        {
+            Current = "1.1.0", Draft = null, Releases = new(manifest.Releases) { ["1.1.0"] = next },
+        }, etag, default);
+        var updated = await ReadCatalog();
+        Assert.Equal(new[] { origin + "/custom/group-only/1.0.0", origin + $"/custom/{ownerOnly}/1.1.0" }, CustomUrls(updated));
+        Assert.Equal(new string('x', 99) + "😀", updated[origin + $"/custom/{ownerOnly}/1.1.0"].GetProperty("description").GetString());
+
+        Task<string> Put(string id, string version) => store.PutDefinitionAsync(id, version, new(new()
+        {
+            Name = id, Title = "Custom images", Version = version, Description = version == "1.1.0" ? new string('x', 99) + "😀more" : null,
+            WebsiteUrl = "https://assets.example.test/?sig=not-public",
+            Icons = [new() { Source = iconUrl, MimeType = "image/png", Sizes = ["32x32"] }, new() { Source = iconUrl + "?sig=not-public" }],
+        }, privateInstructions, [], [], []), default);
+
+        async Task<Dictionary<string, JsonElement>> ReadCatalog()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, listingPath);
+            request.Headers.Host = authority;
+            request.Headers.Add("X-Forwarded-Proto", "https");
+            request.Headers.Add("Origin", "https://registry.example.test");
+            using var response = await host.Client.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            Assert.True(response.Headers.CacheControl!.NoStore);
+            Assert.Equal("*", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+            var catalog = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var raw = catalog.GetRawText();
+            foreach (var value in new[] { privateInstructions, owner.ToString(), group.ToString(), tenant.ToString(), "not-public" })
+                Assert.DoesNotContain(value, raw);
+            var servers = catalog.GetProperty("servers").EnumerateArray().Select(entry => entry.GetProperty("server"))
+                .ToDictionary(item => item.GetProperty("remotes")[0].GetProperty("url").GetString()!);
+            Assert.Equal(servers.Count, catalog.GetProperty("metadata").GetProperty("count").GetInt32());
+            return servers;
+        }
+
+        static IEnumerable<string> CustomUrls(Dictionary<string, JsonElement> servers) =>
+            servers.Keys.Where(url => url.StartsWith(origin + "/custom/", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task CustomEditorsPublishFrozenVersionsAndProtectedReadsUseTheExactDynamicsAudience()
     {

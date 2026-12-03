@@ -29,7 +29,7 @@ internal sealed class CustomEditors(ICustomMcpStore store)
             if (ownedOnly ? !entry.Manifest.IsOwner(user.Tenant, user.Id) :
                 entry.Manifest.Hidden || !entry.Manifest.CanRead(user.Tenant, user.Id, user.Groups) || entry.Manifest.Current is null) continue;
             results.Add(new { id, current = entry.Manifest.Current, draft = ownedOnly ? entry.Manifest.Draft?.Version : null,
-                releases = entry.Manifest.Releases.Keys.Order(StringComparer.Ordinal).Select(version => new { version, url = $"{origin}/custom/{id}/{version}" }).ToArray() });
+                releases = entry.Manifest.Releases.Keys.Order(StringComparer.Ordinal).Select(version => new { version, url = origin + CustomHosting.ReleasePath(id, version) }).ToArray() });
         }
         return results;
     }
@@ -81,7 +81,7 @@ internal sealed class CustomEditors(ICustomMcpStore store)
         var releases = new Dictionary<string, string>(manifest.Releases, StringComparer.Ordinal);
         if (!releases.TryAdd(draft.Version, draft.Hash)) throw new ArgumentException("That version is already published.");
         await store.SaveAsync(id, manifest with { Current = draft.Version, Draft = null, Releases = releases }, current, ct);
-        return new { id, version = draft.Version, url = $"{origin}/custom/{id}/{draft.Version}" };
+        return new { id, version = draft.Version, url = origin + CustomHosting.ReleasePath(id, draft.Version) };
     }
 
     internal async Task<object> GetAccessAsync(CustomUser user, string id, CancellationToken ct)
