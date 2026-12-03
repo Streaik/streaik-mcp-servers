@@ -2,7 +2,10 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Streaik.Mcp.Hosting;
@@ -14,6 +17,20 @@ public static class McpTransport
 
     public static IMcpServerBuilder AddStreaikMcpTransport(this IServiceCollection services) =>
         services.AddMcpServer(options => options.ProtocolVersion = ProtocolVersion)
+            .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, ct) =>
+            {
+                try { return await next(request, ct); }
+                catch (InputRequiredException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (OperationCanceledException) { return ToolError("The MCP tool operation timed out."); }
+                catch (McpException error) { return ToolError(error.Message); }
+                catch (Exception error)
+                {
+                    request.Services?.GetService<ILoggerFactory>()?.CreateLogger(typeof(McpTransport))
+                        .LogError("MCP tool execution failed with {ExceptionType}.", error.GetType().Name);
+                    return ToolError("The MCP tool failed unexpectedly.");
+                }
+            }))
             .WithHttpTransport(options =>
             {
                 options.SessionMode = HttpServerSessionMode.Stateless;
@@ -25,6 +42,12 @@ public static class McpTransport
                     return Task.CompletedTask;
                 };
             });
+
+    private static CallToolResult ToolError(string message) => new()
+    {
+        IsError = true,
+        Content = [new TextContentBlock { Text = message }],
+    };
 
     /// <summary>Maps a stateless MCP transport and associates its server document, if supplied, with runtime discovery.</summary>
     public static IEndpointConventionBuilder MapStreaikMcpTransport(this WebApplication app, string path, JsonElement? server,

@@ -10,7 +10,9 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Graph.Beta;
 using Microsoft.Graph.Beta.Models;
+using Microsoft.Graph.Beta.Models.ODataErrors;
 using Microsoft.Kiota.Abstractions;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -24,11 +26,13 @@ internal static class GraphToolSupport
         Converters = { new JsonStringEnumConverter() },
     };
 
-    internal static async Task<CallToolResult> WithExceptionCheck(Func<Task<CallToolResult>> execute)
+    internal static async Task<CallToolResult> WithExceptionCheck(Func<Task<CallToolResult>> execute, string? secret = null)
     {
         try { return await execute(); }
         catch (InputRequiredException) { throw; }
         catch (OperationCanceledException) { throw; }
+        catch (McpException) { throw; }
+        catch (ODataError ex) { return Error(GraphErrors.Describe(ex, secret)); }
         catch (ApiException ex) { return Error(GraphFailure(ex.ResponseStatusCode)); }
         catch (HttpRequestException ex) { return Error(GraphFailure((int?)ex.StatusCode)); }
         catch (Exception ex) when (ex is ValidationException or ArgumentException or ToolElicitationException or GraphToolException or DelegatedFileException)
@@ -48,7 +52,7 @@ internal static class GraphToolSupport
     };
 
     internal static Task<CallToolResult> WithOboGraphClient(this RequestContext<CallToolRequestParams> context,
-        Func<GraphServiceClient, Task<CallToolResult>> execute) => WithExceptionCheck(async () =>
+        Func<GraphServiceClient, Task<CallToolResult>> execute, string? secret = null) => WithExceptionCheck(async () =>
     {
         // Kiota encodes IDs as path segments. Do not allow URI dot segments to change the resource.
         if (context.Params?.Arguments is { } arguments)
@@ -59,7 +63,7 @@ internal static class GraphToolSupport
 
         using var graph = await context.Services!.GetRequiredService<GraphToolSession>().GetGraphAsync(CancellationToken.None);
         return await execute(graph);
-    });
+    }, secret);
 
     internal static string ValidateId(string id) => id is not ("." or "..") && id.Length <= 4096 &&
         !string.IsNullOrWhiteSpace(id) && !id.Any(char.IsControl)

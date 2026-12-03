@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Streaik.Mcp.Servers;
+using Streaik.Mcp.Servers.MicrosoftGraph;
 
 namespace Streaik.Mcp.EntraAuth;
 
@@ -40,19 +41,22 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
             if (uri.AbsolutePath is "/beta/groups" or "/beta/users" && QueryHelpers.ParseQuery(uri.Query).ContainsKey("$search"))
                 request.Headers.TryAddWithoutValidation("ConsistencyLevel", "eventual");
             using var response = await client.SendAsync(request, ct);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw Failure("Microsoft Graph denied access to this resource. Check the signed-in user's access and delegated consent.");
-            if (response.StatusCode == HttpStatusCode.NotFound)
-                throw new McpProtocolException("Microsoft Graph could not find this resource.", McpErrorCode.ResourceNotFound);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                throw Failure("Microsoft Graph is busy. Try again later.");
-            if (!response.IsSuccessStatusCode) throw Failure("Microsoft Graph could not read this resource.");
+            if (!response.IsSuccessStatusCode)
+            {
+                var message = await GraphErrors.DescribeReadFailureAsync(response, token, ct);
+                throw new McpProtocolException(message, response.StatusCode == HttpStatusCode.NotFound
+                    ? McpErrorCode.ResourceNotFound : McpErrorCode.InternalError);
+            }
             if (mimeType == "application/octet-stream")
                 return BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, mimeType);
             return new TextResourceContents { Uri = input, MimeType = mimeType, Text = await response.Content.ReadAsStringAsync(ct) };
         }
-        catch (Exception error) when (!ct.IsCancellationRequested && error is HttpRequestException or OperationCanceledException or FormatException)
-        { throw Failure("Microsoft Graph could not read this resource."); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        { throw Failure("Microsoft Graph did not respond before the resource read timed out."); }
+        catch (HttpRequestException error) when (!ct.IsCancellationRequested)
+        { throw Failure($"Microsoft Graph could not read this resource ({error.HttpRequestError})."); }
+        catch (FormatException)
+        { throw Failure("Microsoft Graph returned an invalid resource response."); }
     }
 
     private static McpProtocolException Failure(string message) => new(message, McpErrorCode.InternalError);

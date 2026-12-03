@@ -35,10 +35,13 @@ public static class MicrosoftGraphTools
     private static readonly IReadOnlyDictionary<string, MethodInfo[]> Methods = new Dictionary<string, Type[]>
     {
         ["microsoft-outlook-mail"] = [typeof(GraphOutlookMail)],
+        ["microsoft-outlook-mail-folders"] = [typeof(GraphOutlookMailFolders)],
         ["microsoft-outlook-delegated-mail"] = [typeof(GraphOutlookDelegatedMail)],
         ["microsoft-security"] = [typeof(GraphAudit)],
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
+        ["microsoft-outlook-calendar-permissions"] = [typeof(GraphOutlookCalendarPermissions)],
         ["microsoft-outlook-categories"] = [typeof(GraphOutlookMasterCategories)],
+        ["microsoft-onedrive-sharing"] = [typeof(GraphOneDriveSharing)],
         ["microsoft-planner"] = [typeof(GraphPlanner)],
         ["microsoft-workbooks"] = [typeof(GraphWorkbooks)],
         ["microsoft-onenote"] = [typeof(GraphOneNote), typeof(GraphOneNoteCrud)],
