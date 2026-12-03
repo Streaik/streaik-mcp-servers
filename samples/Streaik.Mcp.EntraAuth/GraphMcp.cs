@@ -59,7 +59,8 @@ internal sealed class GraphMcp
             return await MicrosoftGraphTools.ReadWorkspaceResourceAsync(_entry.Id, request, ct);
 
         var content = await request.Services!.GetRequiredService<GraphReads>().ReadAsync(uri, input, match.MimeType, ct,
-            allowReportDownload: _entry.Id == "microsoft-reports");
+            allowReportDownload: _entry.Id == "microsoft-reports",
+            scopeRegistrationToMe: _entry.Id == "microsoft-my-authentication-methods" && uri.AbsolutePath == GraphReads.RegistrationPath);
         return new() { Contents = [content] };
     }
 

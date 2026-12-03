@@ -41,6 +41,8 @@ public static class MicrosoftGraphTools
         ["microsoft-outlook-utils"] = [typeof(GraphOutlookUtils)],
         ["microsoft-device-management"] = [typeof(GraphDevices)],
         ["microsoft-security"] = [typeof(GraphAudit)],
+        ["microsoft-licensing"] = [typeof(GraphLicensing)],
+        ["microsoft-my-authentication-methods"] = [typeof(GraphAuthenticationMethodsMe)],
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
         ["microsoft-outlook-calendar-permissions"] = [typeof(GraphOutlookCalendarPermissions)],
         ["microsoft-outlook-categories"] = [typeof(GraphOutlookMasterCategories)],
@@ -58,6 +60,7 @@ public static class MicrosoftGraphTools
         ["microsoft-sharepoint-pages"] = [typeof(GraphSharePointPages)],
         ["microsoft-contacts"] = [typeof(GraphContacts)],
         ["onedrive-skills-editor"] = [typeof(OneDriveSkillsEditor)],
+        ["onedrive-memory"] = [typeof(OneDriveMemory)],
         ["sharepoint"] = [typeof(SharePointSearch)],
     }.ToDictionary(entry => entry.Key, entry => entry.Value.SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static))
         .Where(method => method.IsDefined(typeof(McpServerToolAttribute))).ToArray(), StringComparer.Ordinal);
@@ -145,7 +148,8 @@ public static class MicrosoftGraphTools
 
         private static bool AllowedDirectoryWrite(HttpMethod method, string path) => method.Method switch
         {
-            "POST" => path == "/beta/users" || path.Split('/') is ["", "beta", "groups", { Length: > 0 }, "members", "$ref"],
+            "POST" => path == "/beta/users" || path.Split('/') is ["", "beta", "groups", { Length: > 0 }, "members", "$ref"]
+                or ["", "beta", "users", { Length: > 0 }, "assignLicense"],
             "PATCH" or "DELETE" => path.Split('/') is ["", "beta", "users", { Length: > 0 }],
             _ => false,
         };

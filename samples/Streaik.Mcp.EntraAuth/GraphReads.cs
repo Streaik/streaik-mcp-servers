@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.WebUtilities;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -13,6 +16,7 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
     internal const string Target = "graph.microsoft.com";
     internal const string Origin = "https://graph.microsoft.com";
     internal const string HttpClientName = "StreaikMcpGraph";
+    internal const string RegistrationPath = "/beta/reports/authenticationMethods/userRegistrationDetails";
 
     internal static void Add(IServiceCollection services)
     {
@@ -27,7 +31,7 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
 
     // The caller must match its validated URI against the current resource-bound server's catalog.
     internal async Task<ResourceContents> ReadAsync(Uri uri, string input, string? mimeType, CancellationToken ct,
-        bool allowReportDownload = false)
+        bool allowReportDownload = false, bool scopeRegistrationToMe = false)
     {
         string token;
         try { token = await obo.GetAccessTokenAsync(Target, ct); }
@@ -37,9 +41,14 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
         try
         {
             using var client = clients.CreateClient(HttpClientName);
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            if (uri.AbsolutePath is "/beta/groups" or "/beta/users" && QueryHelpers.ParseQuery(uri.Query).ContainsKey("$search"))
+            if (scopeRegistrationToMe)
+                return await ReadMyRegistrationAsync(client, token, uri, input, mimeType, ct);
+            var query = QueryHelpers.ParseQuery(uri.Query);
+            var needsLicenseFilter = uri.AbsolutePath == "/beta/users" && query.TryGetValue("$filter", out var filter) &&
+                filter.ToString() is "assignedLicenses/any()" or "assignedLicenses/any() eq false";
+            if (needsLicenseFilter) uri = new Uri(QueryHelpers.AddQueryString(uri.AbsoluteUri, "$count", "true"));
+            using var request = GraphGet(uri, token);
+            if (needsLicenseFilter || uri.AbsolutePath is "/beta/groups" or "/beta/users" && query.ContainsKey("$search"))
                 request.Headers.TryAddWithoutValidation("ConsistencyLevel", "eventual");
             using var response = await client.SendAsync(request, ct);
             if (allowReportDownload && response.StatusCode is HttpStatusCode.Found or HttpStatusCode.TemporaryRedirect)
@@ -59,8 +68,46 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
         { throw Failure("Microsoft Graph did not respond before the resource read timed out."); }
         catch (HttpRequestException error) when (!ct.IsCancellationRequested)
         { throw Failure($"Microsoft Graph could not read this resource ({error.HttpRequestError})."); }
-        catch (FormatException)
+        catch (Exception error) when (error is FormatException or JsonException)
         { throw Failure("Microsoft Graph returned an invalid resource response."); }
+    }
+
+    // The catalog URI is stable; the upstream request must never return the first arbitrary tenant user.
+    private static async Task<TextResourceContents> ReadMyRegistrationAsync(HttpClient client, string token, Uri catalogUri,
+        string input, string? mimeType, CancellationToken ct)
+    {
+        using var me = GraphGet(new Uri(Origin + "/beta/me?$select=id"), token);
+        using var identity = await client.SendAsync(me, ct);
+        if (!identity.IsSuccessStatusCode) throw Failure(await GraphErrors.DescribeReadFailureAsync(identity, token, ct));
+        var meData = await identity.Content.ReadFromJsonAsync<JsonObject>(ct);
+        if (meData?["id"] is not JsonValue meId || !meId.TryGetValue<string>(out var id) || !Guid.TryParse(id, out var userId))
+            throw Failure("Microsoft Graph did not return the signed-in user's ID.");
+
+        using var request = GraphGet(new Uri($"{Origin}{RegistrationPath}/{userId:D}"), token);
+        using var response = await client.SendAsync(request, ct);
+        JsonObject? record = null;
+        if (response.StatusCode != HttpStatusCode.NotFound)
+        {
+            if (!response.IsSuccessStatusCode) throw Failure(await GraphErrors.DescribeReadFailureAsync(response, token, ct));
+            record = await response.Content.ReadFromJsonAsync<JsonObject>(ct);
+            if (record?["id"] is not JsonValue recordId || !recordId.TryGetValue<string>(out var candidate) ||
+                !Guid.TryParse(candidate, out var found) || found != userId)
+                throw Failure("Microsoft Graph did not return the signed-in user's registration record.");
+            var selected = new JsonObject { ["userId"] = id };
+            foreach (var field in QueryHelpers.ParseQuery(catalogUri.Query)["$select"].ToString().Split(','))
+                if (record.TryGetPropertyValue(field, out var value)) selected[field] = value?.DeepClone();
+            record = selected;
+        }
+
+        var result = new JsonObject { ["value"] = record is null ? new JsonArray() : new JsonArray(record) };
+        return new() { Uri = input, MimeType = mimeType, Text = result.ToJsonString() };
+    }
+
+    private static HttpRequestMessage GraphGet(Uri uri, string token)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return request;
     }
 
     private static async Task<TextResourceContents> DownloadReportAsync(HttpClient client, Uri? location, string input, CancellationToken ct)

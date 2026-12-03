@@ -57,7 +57,7 @@ internal static class ToolElicitation
     }
 
     // Pass the same resolved name or ID that the delete will use. Never take a new target from the reply.
-    internal static void ConfirmDelete(this RequestContext<CallToolRequestParams> context, string target, CancellationToken ct)
+    internal static void ConfirmDelete(this RequestContext<CallToolRequestParams> context, string target, CancellationToken ct, string? stateSuffix = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(target);
         const string field = "confirmation";
@@ -68,7 +68,7 @@ internal static class ToolElicitation
                 [field] = new ElicitRequestParams.StringSchema { Title = "Name or ID", MinLength = 1, MaxLength = target.Length },
             },
             Required = [field],
-        }, ct);
+        }, ct, stateSuffix);
         if (values is not null && (values[field].ValueKind != JsonValueKind.String ||
             !string.Equals(values[field].GetString(), target, StringComparison.Ordinal)))
             throw new ToolElicitationException("The confirmation did not match the name or ID. Nothing was deleted.");
