@@ -21,13 +21,16 @@ internal sealed class SkillFileDownloads(IHttpClientFactory clients, DelegatedFi
 
     internal async Task<(string Name, string Content)> ReadAsync(string url, string defaultName, CancellationToken ct)
     {
+        var file = await ReadFileAsync(url, defaultName, OneDriveSkillFiles.TextLimit, ct);
+        return (file.Name, OneDriveSkillFiles.Decode(file.Bytes));
+    }
+
+    internal async Task<(string Name, string Mime, byte[] Bytes)> ReadFileAsync(string url, string defaultName, int limit, CancellationToken ct)
+    {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !IsHttpsUrl(uri))
             throw new ValidationException("Provide a direct HTTPS file URL.");
         if (DelegatedFiles.IsMicrosoftHost(uri) || uri.IdnHost == "onedrive.live.com")
-        {
-            var file = await files.ReadOutlookFileAsync(url, OneDriveSkillFiles.TextLimit, await session.GetTokenAsync(ct), ct);
-            return (file.Name, OneDriveSkillFiles.Decode(file.Bytes));
-        }
+            return await files.ReadOutlookFileAsync(url, limit, await session.GetTokenAsync(ct), ct);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -47,7 +50,8 @@ internal sealed class SkillFileDownloads(IHttpClientFactory clients, DelegatedFi
                 if (!response.IsSuccessStatusCode) break;
                 var name = Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
                 return (string.IsNullOrWhiteSpace(name) ? defaultName : name,
-                    OneDriveSkillFiles.Decode(await ImageInputs.ReadBoundedAsync(response.Content, OneDriveSkillFiles.TextLimit, timeout.Token)));
+                    response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
+                    await ImageInputs.ReadBoundedAsync(response.Content, limit, timeout.Token));
             }
         }
         catch (Exception error) when (!ct.IsCancellationRequested && error is (HttpRequestException or OperationCanceledException or IOException))

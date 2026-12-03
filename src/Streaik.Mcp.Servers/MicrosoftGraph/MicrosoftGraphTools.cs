@@ -5,6 +5,7 @@ using Microsoft.Graph.Beta;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Mcp.Servers.OpenXml;
 
 namespace Streaik.Mcp.Servers.MicrosoftGraph;
 
@@ -67,7 +68,7 @@ public static class MicrosoftGraphTools
 
     public static McpServerPrimitiveCollection<McpServerTool>? Create(string id, IList<Icon>? icons)
     {
-        if (!Methods.TryGetValue(id, out var methods)) return null;
+        if (!Methods.TryGetValue(id, out var methods)) return OpenXmlTools.Create(id, icons);
         var collection = new McpServerPrimitiveCollection<McpServerTool>();
         foreach (var method in methods)
         {

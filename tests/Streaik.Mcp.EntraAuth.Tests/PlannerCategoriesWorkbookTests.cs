@@ -15,6 +15,9 @@ public sealed partial class BridgeTests
     [InlineData(PlannerEndpoint, 11, "graph_planner_update_task", "taskId")]
     [InlineData(CategoriesEndpoint, 3, "graph_outlook_master_categories_create", "displayName", "color")]
     [InlineData(WorkbooksEndpoint, 34, "graph_workbooks_add_row_to_table", "excelFileUrl", "tableName")]
+    [InlineData(Base + "/openxml-excel", 6, "openxml_excel_set_cell", "url", "sheet", "address", "value", "type")]
+    [InlineData(Base + "/openxml-word", 8, "openxml_word_append_from_file", "targetUrl", "inputFileUrl")]
+    [InlineData(Base + "/openxml-powerpoint", 9, "open_xml_power_point_move_slide", "url", "fromIndex", "toIndex")]
     public async Task MicrosoftGraphToolsCanBeDiscovered(string endpoint, int count, string name, params string[] required)
     {
         await using var host = await Fixture.StartAsync();

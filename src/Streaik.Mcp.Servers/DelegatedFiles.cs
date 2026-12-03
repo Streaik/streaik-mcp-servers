@@ -9,7 +9,7 @@ using ModelContextProtocol.Protocol;
 namespace Streaik.Mcp.Servers;
 
 /// <summary>Drive operations for the signed-in user. Provider and download clients never receive Graph credentials.</summary>
-internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvider services, IHttpClientFactory clients)
+internal sealed partial class DelegatedFiles(IHttpContextAccessor context, IServiceProvider services, IHttpClientFactory clients)
 {
     private static readonly Uri Graph = new("https://graph.microsoft.com/");
     internal const string GraphClient = "mcp-graph-files";
@@ -215,22 +215,25 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
         return await ImageInputs.ReadBoundedAsync(response.Content, limit, timeout.Token);
     }
 
-    private async Task<JsonElement> JsonAsync(HttpMethod method, Uri uri, CancellationToken ct, HttpContent? content = null, string? toolToken = null)
+    private async Task<JsonElement> JsonAsync(HttpMethod method, Uri uri, CancellationToken ct, HttpContent? content = null,
+        string? toolToken = null, EntityTagHeaderValue? ifMatch = null)
     {
         using var timeout = Deadline(ct);
-        using var response = await SendAsync(method, uri, timeout.Token, content, toolToken);
+        using var response = await SendAsync(method, uri, timeout.Token, content, toolToken, ifMatch);
         DemandSuccess(response);
         using var json = JsonDocument.Parse(await ImageInputs.ReadBoundedAsync(response.Content, 512 * 1024, timeout.Token));
         return json.RootElement.Clone();
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, CancellationToken ct, HttpContent? content = null, string? toolToken = null)
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, CancellationToken ct, HttpContent? content = null,
+        string? toolToken = null, EntityTagHeaderValue? ifMatch = null)
     {
         if (!SafeWebUrl(uri) || uri.IdnHost != Graph.Host) throw new DelegatedFileException("Invalid Microsoft Graph endpoint.");
         if (toolToken is null) await AuthorizeAsync(ct);
         using var client = clients.CreateClient(GraphClient);
         using var request = new HttpRequestMessage(method, uri) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", toolToken ?? token);
+        if (ifMatch is not null) request.Headers.IfMatch.Add(ifMatch);
         return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
     }
 
@@ -240,6 +243,8 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
         {
             HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized => "Microsoft Graph denied access. Check the signed-in user's file permissions and delegated consent.",
             HttpStatusCode.NotFound => "Microsoft Graph could not find the file or folder.",
+            HttpStatusCode.PreconditionFailed => "The Microsoft file changed before it could be saved (HTTP 412). No changes were written.",
+            HttpStatusCode.Locked => "The Microsoft file is locked (HTTP 423). No changes were written.",
             _ => $"The Microsoft file operation failed (HTTP {(int)response.StatusCode}).",
         });
     }
