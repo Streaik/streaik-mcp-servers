@@ -606,18 +606,19 @@ internal static partial class GraphOutlookMail
         "bodyPreview"
     ];
 
-    private static async Task<Message?> ChangeFolderAsync(GraphServiceClient client, string messageId, string destinationId,
-        bool move, CancellationToken ct)
+    internal static async Task<Message?> ChangeFolderAsync(GraphServiceClient client, string messageId, string destinationId,
+        bool move, CancellationToken ct, string? userId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationId);
         var action = move ? "move" : "copy";
         var id = Uri.EscapeDataString(GraphToolSupport.ValidateId(messageId));
+        var mailbox = userId is null ? "me" : $"users/{Uri.EscapeDataString(GraphToolSupport.ValidateId(userId))}";
         // The beta SDK emits "DestinationId" for both actions; use the case in the REST contract.
         using var body = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new { destinationId }));
         var request = new RequestInformation
         {
             HttpMethod = Method.POST,
-            URI = new Uri($"{MicrosoftGraphTools.Origin}/beta/me/messages/{id}/{action}"),
+            URI = new Uri($"{MicrosoftGraphTools.Origin}/beta/{mailbox}/messages/{id}/{action}"),
         };
         request.SetStreamContent(body, "application/json");
         return await client.RequestAdapter.SendAsync(request, Message.CreateFromDiscriminatorValue, cancellationToken: ct);
@@ -646,7 +647,7 @@ internal static partial class GraphOutlookMail
         => string.Join(Environment.NewLine, messages.Select((message, index) =>
             $"{index + 1}. {message.Subject ?? "(no subject)"} | from: {message.From?.EmailAddress?.Address ?? "unknown"} | received: {message.ReceivedDateTime:O} | id: {message.Id}"));
 
-    private static void ValidateDestinationFolderName(MailFolder folder, string? destinationFolderDisplayName)
+    internal static void ValidateDestinationFolderName(MailFolder folder, string? destinationFolderDisplayName)
     {
         if (!string.IsNullOrWhiteSpace(destinationFolderDisplayName)
             && !string.Equals(folder.DisplayName, destinationFolderDisplayName.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -655,7 +656,7 @@ internal static partial class GraphOutlookMail
         }
     }
 
-    private static string NormalizeWellKnownFolderId(string folderId)
+    internal static string NormalizeWellKnownFolderId(string folderId)
     {
         var trimmed = folderId.Trim();
         return trimmed.ToLowerInvariant() switch

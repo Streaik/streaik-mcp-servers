@@ -35,6 +35,8 @@ public static class MicrosoftGraphTools
     private static readonly IReadOnlyDictionary<string, MethodInfo[]> Methods = new Dictionary<string, Type[]>
     {
         ["microsoft-outlook-mail"] = [typeof(GraphOutlookMail)],
+        ["microsoft-outlook-delegated-mail"] = [typeof(GraphOutlookDelegatedMail)],
+        ["microsoft-security"] = [typeof(GraphAudit)],
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
         ["microsoft-onenote"] = [typeof(GraphOneNote), typeof(GraphOneNoteCrud)],
         ["microsoft-onedrive"] = [typeof(GraphOneDrive)],
@@ -83,7 +85,18 @@ public static class MicrosoftGraphTools
             path.StartsWith("/beta/me/", StringComparison.Ordinal) || path.StartsWith("/beta/drives/", StringComparison.Ordinal) ||
             path.StartsWith("/beta/sites/", StringComparison.Ordinal) || method == HttpMethod.Get &&
             (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal)) ||
-            AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path);
+            path == "/beta/security/auditLog/queries" && method == HttpMethod.Post ||
+            AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path);
+
+        private static bool AllowedDelegatedMailWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "users", { Length: > 0 }, "messages" or "sendMail"]) => true,
+            ("POST", ["", "beta", "users", { Length: > 0 }, "messages", { Length: > 0 },
+                "move" or "reply" or "replyAll" or "createReply" or "createReplyAll" or "createForward" or "send" or "attachments"]) => true,
+            ("PATCH" or "DELETE", ["", "beta", "users", { Length: > 0 }, "messages", { Length: > 0 }]) => true,
+            ("DELETE", ["", "beta", "users", { Length: > 0 }, "messages", { Length: > 0 }, "attachments", { Length: > 0 }]) => true,
+            _ => false,
+        };
 
         private static bool AllowedTeamsWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
         {

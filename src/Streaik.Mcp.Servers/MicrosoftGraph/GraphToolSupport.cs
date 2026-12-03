@@ -148,10 +148,12 @@ internal static class GraphToolSupport
         T defaults, CancellationToken ct) where T : class, new() => Task.FromResult<(T, CallToolResult?, ElicitResult?)>((context.Elicit(defaults, ct), null, null));
 
     internal static async Task<CallToolResult> ConfirmAndDeleteAsync<T>(this RequestContext<CallToolRequestParams> context,
-        string expected, Func<CancellationToken, Task> execute, string success, CancellationToken ct, string? targetId = null) where T : class, IHasName, new()
+        string expected, Func<CancellationToken, Task> execute, string success, CancellationToken ct, string? targetId = null,
+        bool exactMatch = false) where T : class, IHasName, new()
     {
         var confirmation = context.Elicit(new T(), ct, expected, noFormFallback: new T { Name = expected }, targetId: targetId);
-        if (!string.Equals(confirmation.Name?.Trim(), expected.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (!(exactMatch ? string.Equals(confirmation.Name, expected, StringComparison.Ordinal) :
+            string.Equals(confirmation.Name?.Trim(), expected.Trim(), StringComparison.OrdinalIgnoreCase)))
             return Error("Confirmation did not match the item ID. Nothing was deleted.");
         await execute(ct);
         return Text(success);
