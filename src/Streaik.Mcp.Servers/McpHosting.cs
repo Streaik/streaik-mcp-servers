@@ -29,6 +29,12 @@ public static class McpHosting
         [OmgevingswetClient.PlansServer] = new(_ => LocalToolSupport.CreateTools(typeof(RuimtelijkePlannenTools)),
             OmgevingswetClient.PlansServer, OmgevingswetClient.PlansApi.Host, HeaderOnly: true,
             ReadResource: (request, ct) => OmgevingswetClient.ReadResourceAsync(OmgevingswetClient.PlansServer, request, ct)),
+        ["european-central-bank"] = new(ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EcbApi)),
+        [PublicDataResources.EpOnlineServer] = new(Provider: PublicDataResources.EpOnlineServer,
+            ProviderHost: PublicDataResources.EpOnlineApi.Host, HeaderOnly: true,
+            ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EpOnlineApi, PublicDataResources.EpOnlineServer)),
+        ["tweede-kamer"] = new(ReadResource: PublicDataResources.ReadFrom(PublicDataResources.TweedeKamerApi)),
+        ["stedin-eklok"] = new(ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EKlokApi)),
     };
 
     private static readonly ServerEntry[] Servers = McpCatalog.Servers.Values.Where(entry => entry.Obo is null)
@@ -82,6 +88,12 @@ public static class McpHosting
                 c.MaxResponseContentBufferSize = 32 * 1024 * 1024;
             })
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).RedactLoggedHeaders(_ => true);
+        services.AddHttpClient(PublicDataResources.ClientName, c =>
+            {
+                c.Timeout = TimeSpan.FromSeconds(30);
+                c.MaxResponseContentBufferSize = 32 * 1024 * 1024;
+            })
+            .ConfigurePrimaryHttpMessageHandler(ProviderHandler).RedactLoggedHeaders(_ => true);
         ResourceContentDecoding.AddServices(services);
         services.AddStreaikMcpTransport()
             .WithRequestFilters(filters => filters.AddReadResourceFilter(ResourceContentDecoding.Filter));
@@ -110,10 +122,13 @@ public static class McpHosting
             {
                 session.ServerInfo = server.Catalog.CreateServerInfo();
                 session.ServerInstructions = server.Catalog.Instructions;
-                session.ToolCollection = server.Implementation.CreateTools(managed);
-                if (server.Credentials is null or { HeaderOnly: true })
-                    foreach (var tool in session.ToolCollection)
-                        if (tool.ProtocolTool.Icons is not { Count: > 0 }) tool.ProtocolTool.Icons = session.ServerInfo.Icons;
+                if (server.Implementation.CreateTools is { } createTools)
+                {
+                    session.ToolCollection = createTools(managed);
+                    if (server.Credentials is null or { HeaderOnly: true })
+                        foreach (var tool in session.ToolCollection)
+                            if (tool.ProtocolTool.Icons is not { Count: > 0 }) tool.ProtocolTool.Icons = session.ServerInfo.Icons;
+                }
                 if (server.Prompts.Any || server.Implementation.Complete is not null || server.Resources is not null)
                 {
                     session.Handlers = new McpServerHandlers { CompleteHandler = server.Implementation.Complete };
@@ -170,7 +185,7 @@ public static class McpHosting
         }
     }
 
-    private sealed record ServerDefinition(Func<bool, McpServerPrimitiveCollection<McpServerTool>> CreateTools, string? Provider = null, string? ProviderHost = null,
+    private sealed record ServerDefinition(Func<bool, McpServerPrimitiveCollection<McpServerTool>>? CreateTools = null, string? Provider = null, string? ProviderHost = null,
         McpRequestHandler<CompleteRequestParams, CompleteResult>? Complete = null, bool HeaderOnly = false,
         McpRequestHandler<ReadResourceRequestParams, ReadResourceResult>? ReadResource = null);
 
