@@ -68,6 +68,7 @@ public static class MicrosoftGraphTools
         ["microsoft-sites"] = [typeof(GraphSites)],
         ["microsoft-sharepoint-pages"] = [typeof(GraphSharePointPages)],
         ["microsoft-contacts"] = [typeof(GraphContacts)],
+        ["microsoft-bookings"] = [typeof(GraphBookings)],
         ["onedrive-skills-editor"] = [typeof(OneDriveSkillsEditor)],
         ["onedrive-memory"] = [typeof(OneDriveMemory)],
         ["sharepoint"] = [typeof(SharePointSearch)],
@@ -114,7 +115,14 @@ public static class MicrosoftGraphTools
             path == "/beta/security/auditLog/queries" && method == HttpMethod.Post ||
             AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path) ||
             AllowedPlannerWrite(method, path) || AllowedDeviceWrite(method, path) || AllowedProfileCardWrite(method, path) ||
-            AllowedSearchConfigurationWrite(method, path) || AllowedTaxonomyWrite(method, path);
+            AllowedSearchConfigurationWrite(method, path) || AllowedTaxonomyWrite(method, path) || AllowedBookingsWrite(method, path);
+
+        private static bool AllowedBookingsWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "solutions", "bookingBusinesses", { Length: > 0 }, "appointments" or "services" or "customers"]) => true,
+            ("PATCH" or "DELETE", ["", "beta", "solutions", "bookingBusinesses", { Length: > 0 }, "appointments" or "services" or "customers", { Length: > 0 }]) => true,
+            _ => false,
+        };
 
         private static bool AllowedSearchConfigurationWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
         {
