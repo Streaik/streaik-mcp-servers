@@ -1,0 +1,81 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Nodes;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace Streaik.Mcp.Servers.Anthropic.Agents;
+
+internal static partial class AnthropicAgents
+{
+    [Description("Set or replace a single metadata key on an Anthropic Managed Agent using a flat form.")]
+    [McpServerTool(
+        Title = "Set Anthropic Agent metadata value",
+        Name = "anthropic_agents_set_metadata_value",
+        ReadOnly = false,
+        OpenWorld = false,
+        Destructive = false)]
+    public static Task<CallToolResult> AnthropicAgents_SetMetadataValue(
+        [Description("Agent ID.")] string agentId,
+        [Description("Metadata key. Maximum 64 characters.")] string key,
+        [Description("Metadata value. Maximum 512 characters.")] string value,
+        IServiceProvider serviceProvider,
+        RequestContext<CallToolRequestParams> requestContext,
+
+        CancellationToken cancellationToken = default)
+        => AnthropicToolSupport.RunJson(async ct =>
+    {
+        var typed = requestContext.Review(new AnthropicAgentMetadataMutationRequest
+        {
+            AgentId = agentId,
+            Key = key,
+            Value = value,
+
+        }, ct);
+
+        if (string.IsNullOrWhiteSpace(typed.AgentId))
+            throw new ValidationException("agentId is required.");
+
+        ValidateMetadataKey(typed.Key);
+        ValidateMetadataValue(typed.Value);
+
+        var current = await GetAgentAsync(serviceProvider, typed.AgentId,  ct);
+        var body = CreateVersionedUpdateBody(current);
+        body["metadata"] = new JsonObject
+        {
+            [typed.Key] = typed.Value
+        };
+
+        return await UpdateAgentAsync(serviceProvider, typed.AgentId,  body, ct);
+    }, cancellationToken);
+
+    [Description("Remove a single metadata key from an Anthropic Managed Agent after explicit typed confirmation.")]
+    [McpServerTool(
+        Title = "Remove Anthropic Agent metadata value",
+        Name = "anthropic_agents_remove_metadata_value",
+        ReadOnly = false,
+        OpenWorld = false,
+        Destructive = true)]
+    public static Task<CallToolResult> AnthropicAgents_RemoveMetadataValue(
+        [Description("Agent ID.")] string agentId,
+        [Description("Metadata key to remove.")] string key,
+        IServiceProvider serviceProvider,
+        RequestContext<CallToolRequestParams> requestContext,
+
+        CancellationToken cancellationToken = default)
+        => AnthropicToolSupport.RunJson(async ct =>
+    {
+        ValidateMetadataKey(key);
+
+        var expected = $"{agentId}:{key}";
+        requestContext.ConfirmTarget(expected, ct);
+
+        var current = await GetAgentAsync(serviceProvider, agentId,  ct);
+        var body = CreateVersionedUpdateBody(current);
+        var metadataPatch = new JsonObject();
+        metadataPatch[key] = null;
+        body["metadata"] = metadataPatch;
+
+        return await UpdateAgentAsync(serviceProvider, agentId,  body, ct);
+    }, cancellationToken);
+}

@@ -188,7 +188,7 @@ public sealed partial class BridgeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task OnlyManagedAnthropicPublishesFolderWriteToolsAndUsesRelativeMultipartFilenames(bool version)
+    public async Task BothModesPublishSkillWritesAndManagedFolderUsesRelativeMultipartFilenames(bool version)
     {
         using var graph = new ProviderStub((request, _) =>
         {
@@ -237,7 +237,7 @@ public sealed partial class BridgeTests
         foreach (var tool in new[] { create, createVersion })
         {
             Assert.Contains(managedTools.EnumerateArray(), item => item.GetProperty("name").GetString() == tool);
-            Assert.DoesNotContain(headerTools.EnumerateArray(), item => item.GetProperty("name").GetString() == tool);
+            Assert.Contains(headerTools.EnumerateArray(), item => item.GetProperty("name").GetString() == tool);
         }
 
         var result = version ? await ProviderCall(host, Skills, createVersion, new { skillId = "skill_123", folderUrl = Folder }, token)

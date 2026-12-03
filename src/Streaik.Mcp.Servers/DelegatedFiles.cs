@@ -51,6 +51,15 @@ internal sealed partial class DelegatedFiles(IHttpContextAccessor context, IServ
         return new ImageInput(mime!, await DownloadAsync(Drive(item), Id(item), ImageInputs.MaxImageBytes, ct));
     }
 
+    internal async Task<byte[]> ReadAnthropicFileAsync(Uri uri, int limit, CancellationToken ct)
+    {
+        if (!(IsMicrosoftHost(uri) || uri.IdnHost == "onedrive.live.com"))
+            throw new ArgumentException("Supply a SharePoint or OneDrive file link.");
+        var item = await ResolveAsync(uri, ct);
+        if (!IsObject(item, "file")) throw new ArgumentException("The Microsoft link must point to a file.");
+        return await DownloadAsync(Drive(item), Id(item), limit, ct);
+    }
+
     // The tool token comes only from the protected Graph route. Do not change provider-mode authorization.
     internal async Task<(string Name, string Mime, byte[] Bytes)> ReadOutlookFileAsync(string url, int limit, string toolToken, CancellationToken ct)
     {

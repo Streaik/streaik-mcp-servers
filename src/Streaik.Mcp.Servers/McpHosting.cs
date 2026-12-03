@@ -7,6 +7,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Streaik.Mcp.Hosting;
+using Streaik.Mcp.Servers.Anthropic;
+using Streaik.Mcp.Servers.Anthropic.Agents;
+using Streaik.Mcp.Servers.Anthropic.Environments;
+using Streaik.Mcp.Servers.Anthropic.MemoryStores;
+using Streaik.Mcp.Servers.Anthropic.Vaults;
 using Streaik.Mcp.Servers.Rijksoverheid;
 using Streaik.Providers;
 using Streaik.Providers.OpenAI;
@@ -20,7 +25,13 @@ public static class McpHosting
     {
         ["openai-images"] = new(_ => OpenAIImages.CreateTools(), OpenAIProvider.Id, "api.openai.com"),
         ["google-images"] = new(_ => GoogleImages.CreateTools(), "google", "generativelanguage.googleapis.com"),
-        ["anthropic-skills"] = new(AnthropicSkills.CreateTools, "anthropic", "api.anthropic.com"),
+        ["anthropic-skills"] = new(AnthropicSkills.CreateTools, "anthropic", AnthropicApi.Host, ReadResource: AnthropicResources.Reader("skills")),
+        ["anthropic-agents"] = AnthropicServer("agents", typeof(AnthropicAgents)),
+        ["anthropic-environments"] = AnthropicServer("environments", typeof(AnthropicEnvironments)),
+        ["anthropic-memories"] = AnthropicServer("memories", typeof(AnthropicMemories)),
+        ["anthropic-memory-stores"] = AnthropicServer("memory-stores", typeof(AnthropicMemoryStores)),
+        ["anthropic-memory-versions"] = AnthropicServer("memory-versions", typeof(AnthropicMemoryVersions)),
+        ["anthropic-vaults"] = AnthropicServer("vaults", typeof(AnthropicVaults)),
         ["github-rest-countries"] = new(_ => RestCountries.CreateTools(), Complete: RestCountries.Complete),
         ["modelcontext-utils"] = new(_ => ModelContextUtils.CreateTools()),
         [OmgevingswetClient.InformationServer] = new(_ => LocalToolSupport.CreateTools(typeof(OmgevingsinformatieTools)),
@@ -81,6 +92,8 @@ public static class McpHosting
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).AddHttpMessageHandler(() => new ProviderErrors("Google"));
         services.AddHttpClient("mcp-anthropic", c => c.BaseAddress = new Uri("https://api.anthropic.com/"))
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).AddHttpMessageHandler(() => new ProviderErrors("Anthropic"));
+        services.AddHttpClient(AnthropicInputs.ClientName).RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseCookies = false, UseProxy = false, AllowAutoRedirect = false });
         services.AddScoped<OmgevingswetClient>();
         services.AddHttpClient(OmgevingswetClient.ClientName, c =>
             {
@@ -167,6 +180,9 @@ public static class McpHosting
         context?.GetEndpoint()?.Metadata.GetMetadata<ProviderEndpoint>() is { Managed: true };
 
     private static SocketsHttpHandler ProviderHandler() => new() { UseCookies = false, AllowAutoRedirect = false };
+
+    private static ServerDefinition AnthropicServer(string resource, Type tools) => new(_ => LocalToolSupport.CreateTools(tools),
+        "anthropic", AnthropicApi.Host, ReadResource: AnthropicResources.Reader(resource));
 
     private sealed class RequestCredentials(IHttpContextAccessor accessor, McpProviderAccess access) : IProviderCredentials
     {
