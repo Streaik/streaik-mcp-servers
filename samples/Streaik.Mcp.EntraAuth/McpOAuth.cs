@@ -63,6 +63,8 @@ internal static class McpOAuth
             })).RequireCors("StreaikMcp");
         }
 
+        if (settings.CustomEnabled) app.MapCustomMcp(settings);
+
         foreach (var profile in settings.Profiles.Values)
         {
             var issuer = settings.Issuer(profile);
@@ -197,8 +199,14 @@ internal static class McpOAuth
         }, new System.Text.Json.JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
     }
 
-    private static McpResource? FindResource(EntraProfiles settings, EntraProfile profile, StringValues value) =>
-        One(value, 2048) is { } url ? settings.Servers.Values.FirstOrDefault(resource => resource.Profile == profile && resource.Url == url) : null;
+    private static McpResource? FindResource(EntraProfiles settings, EntraProfile profile, StringValues value)
+    {
+        if (One(value, 2048) is not { } url) return null;
+        var resource = settings.Servers.Values.FirstOrDefault(candidate => candidate.Profile == profile && candidate.Url == url);
+        if (resource is not null || !url.StartsWith(settings.BaseUrl + "/", StringComparison.Ordinal)) return resource;
+        var custom = settings.CustomResource(url[settings.BaseUrl.Length..]);
+        return custom?.Profile == profile ? custom : null;
+    }
 
     private static string? One(StringValues value, int length) => value.Count == 1 && value[0] is { Length: > 0 } text && text.Length <= length ? text : null;
     private static bool Pkce(string? text, int min, int max) => text is not null && text.Length >= min && text.Length <= max && Regex.IsMatch(text, @"\A[A-Za-z0-9_~.-]+\z");

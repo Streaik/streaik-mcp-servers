@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Streaik.Mcp.Custom;
 using Streaik.Mcp.Servers;
 using Streaik.Mcp.Servers.SharePoint;
 
@@ -13,7 +14,7 @@ internal sealed record EntraProfile(string Name, string TenantId, string ClientI
     internal string Route => $"/oauth/{Name}";
 }
 
-internal sealed record McpResource(EntraProfile Profile, string Url, string MetadataUrl, IReadOnlyDictionary<string, string>? Obo);
+internal sealed record McpResource(EntraProfile Profile, string Url, string MetadataUrl, IReadOnlyDictionary<string, string>? Obo, bool Custom = false);
 
 internal sealed class EntraProfiles
 {
@@ -22,6 +23,7 @@ internal sealed class EntraProfiles
     internal string BaseUrl { get; }
     internal string Origin { get; }
     internal string Prefix { get; }
+    internal bool CustomEnabled { get; private init; }
     internal IReadOnlyDictionary<string, EntraProfile> Profiles { get; }
     internal IReadOnlyDictionary<string, McpResource> Servers { get; }
     internal IReadOnlyDictionary<string, HashSet<string>> PublicClients { get; }
@@ -99,8 +101,12 @@ internal sealed class EntraProfiles
             return new McpResource(profiles[assignments.GetValueOrDefault(id) ?? "default"], $"{baseUri.AbsoluteUri.TrimEnd('/')}/{id}",
                 $"{baseUri.GetLeftPart(UriPartial.Authority)}{ResourceMetadata}{baseUri.AbsolutePath.TrimEnd('/')}/{id}", scopesForResource);
         }, StringComparer.Ordinal);
-        return new EntraProfiles(baseUri, profiles, servers, publicClients);
+        return new EntraProfiles(baseUri, profiles, servers, publicClients)
+        { CustomEnabled = !string.IsNullOrWhiteSpace(configuration.GetConnectionString("CustomMcp")) };
     }
+
+    internal McpResource? CustomResource(string path) => CustomEnabled && CustomHosting.IsResourcePath(path)
+        ? new(Profiles["default"], BaseUrl + path, Origin + ResourceMetadata + Prefix + path, null, Custom: true) : null;
 
     internal string Issuer(EntraProfile profile) => BaseUrl + profile.Route;
     internal string Callback(EntraProfile profile) => Issuer(profile) + "/callback";

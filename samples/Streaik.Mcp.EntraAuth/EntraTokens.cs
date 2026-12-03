@@ -14,7 +14,7 @@ using Streaik.Mcp.Servers;
 
 namespace Streaik.Mcp.EntraAuth;
 
-internal sealed record EntraAssertion(string Token, string ObjectId, DateTimeOffset ExpiresAt);
+internal sealed record EntraAssertion(string Token, string ObjectId, DateTimeOffset ExpiresAt, Guid[]? Groups = null);
 
 internal interface IEntraTokens
 {
@@ -94,7 +94,11 @@ internal sealed class EntraTokens : IEntraTokens
                 _logger.LogDebug("Entra assertion rejected for MCP profile {Profile}: required delegated claims did not match.", profile.Name);
                 return null;
             }
-            return new EntraAssertion(accessToken, oid.ToString("D"), new DateTimeOffset(token.ValidTo, TimeSpan.Zero));
+            var identity = result.ClaimsIdentity;
+            Guid[] groups = identity.HasClaim(claim => claim.Type is "_claim_names" or "hasgroups") ? [] :
+                identity.FindAll("groups").Select(claim => Guid.TryParse(claim.Value, out var group) ? group : Guid.Empty)
+                    .Where(group => group != Guid.Empty).Distinct().ToArray();
+            return new EntraAssertion(accessToken, oid.ToString("D"), new DateTimeOffset(token.ValidTo, TimeSpan.Zero), groups);
         }
         catch (InvalidOperationException) when (!ct.IsCancellationRequested)
         {
@@ -155,7 +159,7 @@ internal sealed class McpBearerHandler(IOptionsMonitor<AuthenticationSchemeOptio
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (Context.GetEndpoint()?.Metadata.GetMetadata<McpResource>() is not { } resource ||
+        if (GetResource(Context) is not { } resource ||
             Request.Headers.Authorization.Count != 1 || !AuthenticationHeaderValue.TryParse(Request.Headers.Authorization[0], out var bearer) ||
             !bearer.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) || bearer.Parameter is not { } raw)
             return AuthenticateResult.NoResult();
@@ -170,7 +174,7 @@ internal sealed class McpBearerHandler(IOptionsMonitor<AuthenticationSchemeOptio
 
         Context.Features.Set(new ValidatedMcpAccess(resource, assertion));
         var identity = new ClaimsIdentity([new Claim("oid", assertion.ObjectId), new Claim("tid", resource.Profile.TenantId),
-            new Claim("scp", resource.Profile.ScopeName)], SchemeName);
+            new Claim("scp", resource.Profile.ScopeName), .. (assertion.Groups ?? []).Select(group => new Claim("groups", group.ToString("D")))], SchemeName);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
 
@@ -178,10 +182,13 @@ internal sealed class McpBearerHandler(IOptionsMonitor<AuthenticationSchemeOptio
     {
         Response.StatusCode = StatusCodes.Status401Unauthorized;
         Response.Headers.CacheControl = "no-store";
-        if (Context.GetEndpoint()?.Metadata.GetMetadata<McpResource>() is { } resource)
+        if (GetResource(Context) is { } resource)
             Response.Headers.WWWAuthenticate = $"Bearer resource_metadata=\"{resource.MetadataUrl}\"";
         return Task.CompletedTask;
     }
+
+    private static McpResource? GetResource(HttpContext context) => context.GetEndpoint()?.Metadata.GetMetadata<McpResource>() ??
+        context.GetEndpoint()?.Metadata.GetMetadata<Func<HttpContext, McpResource?>>()?.Invoke(context);
 }
 
 internal sealed class McpOnBehalfOf(IHttpContextAccessor accessor, IEntraTokens tokens) : IMcpOnBehalfOf

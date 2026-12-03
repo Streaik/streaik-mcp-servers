@@ -36,6 +36,8 @@ public static class McpTransport
                 options.SessionMode = HttpServerSessionMode.Stateless;
                 options.ConfigureSessionOptions = (context, session, _) =>
                 {
+                    if (context.GetEndpoint()?.Metadata.GetMetadata<Func<HttpContext, McpServerOptions, CancellationToken, Task>>() is { } configureAsync)
+                        return configureAsync(context, session, context.RequestAborted);
                     var configure = context.GetEndpoint()?.Metadata.GetMetadata<Action<McpServerOptions>>()
                         ?? throw new InvalidOperationException("No MCP server is mapped for the endpoint.");
                     configure(session);
@@ -51,7 +53,18 @@ public static class McpTransport
 
     /// <summary>Maps a stateless MCP transport and associates its server document, if supplied, with runtime discovery.</summary>
     public static IEndpointConventionBuilder MapStreaikMcpTransport(this WebApplication app, string path, JsonElement? server,
-        Action<McpServerOptions> configureSession, string? authorizationPolicy = null, string? corsPolicy = null)
+        Action<McpServerOptions> configureSession, string? authorizationPolicy = null, string? corsPolicy = null) =>
+        MapTransport(app, path, server, configureSession, authorizationPolicy, corsPolicy);
+
+    public static IEndpointConventionBuilder MapStreaikMcpTransport(this WebApplication app, string path,
+        Func<HttpContext, McpServerOptions, CancellationToken, Task> configureSession, string authorizationPolicy, string? corsPolicy = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(authorizationPolicy);
+        return MapTransport(app, path, null, configureSession, authorizationPolicy, corsPolicy);
+    }
+
+    private static IEndpointConventionBuilder MapTransport(WebApplication app, string path, JsonElement? server,
+        object configureSession, string? authorizationPolicy, string? corsPolicy)
     {
         var endpoint = app.MapMcp(path).WithMetadata(configureSession);
         if (corsPolicy is not null) endpoint.RequireCors(corsPolicy);

@@ -34,9 +34,12 @@ else if (secretNames.Values.Any(name => !string.IsNullOrWhiteSpace(name)))
 
 var access = McpHosting.ResolveProviderAccess(configuration);
 var bridge = EntraProfiles.Read(configuration, access);
+if (!string.IsNullOrWhiteSpace(configuration.GetConnectionString("CustomMcp")) && bridge is null)
+    throw new InvalidOperationException("Custom MCP storage requires the existing MCP Entra OAuth configuration.");
 if (bridge is not null)
 {
     builder.Services.AddMcpOAuth(bridge);
+    if (bridge.CustomEnabled) builder.Services.AddCustomMcp(configuration);
     builder.Services.AddStreaikSqlUsageTelemetry<EntraUsageUserIdResolver>(
         configuration.GetConnectionString(SqlUsageTelemetry.ConnectionStringName));
 }

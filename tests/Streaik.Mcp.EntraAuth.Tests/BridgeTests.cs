@@ -403,7 +403,7 @@ public sealed partial class BridgeTests
         internal static async Task<Fixture> StartAsync(bool bridge = true, bool headerAuth = false, bool directV1 = false,
             Dictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null, bool forwardScheme = false,
             HttpMessageHandler? graphTools = null, HttpMessageHandler? sharePointPrompt = null, HttpMessageHandler? graphReads = null,
-            HttpMessageHandler? sharePointRest = null)
+            HttpMessageHandler? sharePointRest = null, Streaik.Mcp.Custom.ICustomMcpStore? customStore = null, HttpMessageHandler? customReads = null)
         {
             var entra = new FakeEntra();
             var downstream = new FakeGraph();
@@ -440,6 +440,13 @@ public sealed partial class BridgeTests
 
             var settings = EntraProfiles.Read(builder.Configuration, access)!;
             builder.Services.AddMcpOAuth(settings);
+            if (settings.CustomEnabled)
+            {
+                builder.Services.AddCustomMcp(builder.Configuration);
+                if (customStore is not null) builder.Services.AddSingleton(customStore);
+                if (customReads is not null) builder.Services.AddHttpClient(Streaik.Mcp.Custom.CustomWebResources.Client)
+                    .ConfigurePrimaryHttpMessageHandler(() => customReads);
+            }
             builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
             builder.Services.AddHttpClient(EntraTokens.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => entra);
             builder.Services.AddHttpClient(GraphReads.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => graphReads ?? downstream);
@@ -540,11 +547,12 @@ public sealed partial class BridgeTests
         internal bool DenyObo { get; set; }
 
         internal string Jwt(string audience, string clientId, string? scope = "access_as_user", string tenant = Tenant,
-            DateTime? expires = null, bool v1 = false, string? issuer = null)
+            DateTime? expires = null, bool v1 = false, string? issuer = null, string user = User, string[]? groups = null)
         {
-            var claims = new Dictionary<string, object> { [v1 ? "appid" : "azp"] = clientId, ["oid"] = User, ["tid"] = tenant,
+            var claims = new Dictionary<string, object> { [v1 ? "appid" : "azp"] = clientId, ["oid"] = user, ["tid"] = tenant,
                 ["ver"] = v1 ? "1.0" : "2.0" };
             if (scope is not null) claims["scp"] = scope;
+            if (groups is not null) claims["groups"] = groups;
             return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
             {
                 Audience = audience, Issuer = issuer ?? (v1 ? $"https://sts.windows.net/{tenant}/" : $"https://login.microsoftonline.com/{tenant}/v2.0"),
