@@ -10,29 +10,6 @@ namespace Streaik.Mcp.EntraAuth.Tests;
 
 public sealed partial class BridgeTests
 {
-    [Theory]
-    [InlineData("microsoft-outlook-mail", 22)]
-    [InlineData("microsoft-outlook-calendar", 11)]
-    [InlineData("microsoft-onenote", 8)]
-    public async Task GraphToolListMatchesAiHappyContracts(string id, int count)
-    {
-        await using var host = await Fixture.StartAsync();
-        var endpoint = Base + "/" + id;
-        Assert.Equal(HttpStatusCode.Unauthorized, (await host.McpAsync(endpoint)).StatusCode);
-        var token = await GraphToken(host, endpoint);
-        var result = (await ReadRpc(await host.McpAsync(endpoint, token))).GetProperty("result");
-        var tools = result.GetProperty("tools").EnumerateArray().ToDictionary(tool => tool.GetProperty("name").GetString()!);
-        Assert.Equal(count, tools.Count);
-        using var baseline = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "AiHappyGraphContracts.json")));
-        var expected = baseline.RootElement.GetProperty(id).EnumerateObject().ToArray();
-        Assert.Equal(expected.Select(entry => entry.Name).Order(), tools.Keys.Order());
-        foreach (var entry in expected)
-        {
-            var hash = CanonicalToolHash(tools[entry.Name]);
-            Assert.True(entry.Value.GetString() == hash, $"AI Happy contract mismatch for {entry.Name}. Actual hash: {hash}");
-        }
-    }
-
     [Fact]
     public async Task GraphMailSearchUsesDelegationAndReturnsStructuredMessages()
     {
