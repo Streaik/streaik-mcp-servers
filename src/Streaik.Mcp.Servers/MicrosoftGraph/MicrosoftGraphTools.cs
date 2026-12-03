@@ -50,14 +50,18 @@ public static class MicrosoftGraphTools
         ["microsoft-outlook-calendar-permissions"] = [typeof(GraphOutlookCalendarPermissions)],
         ["microsoft-outlook-categories"] = [typeof(GraphOutlookMasterCategories)],
         ["microsoft-onedrive-sharing"] = [typeof(GraphOneDriveSharing)],
+        ["microsoft-online-meetings"] = [typeof(GraphOnlineMeetings)],
         ["microsoft-planner"] = [typeof(GraphPlanner)],
         ["microsoft-profile-card"] = [typeof(GraphProfileCardProperties)],
+        ["microsoft-search-configuration"] = [typeof(GraphSearchBookmarks), typeof(GraphSearchAnswers)],
+        ["microsoft-taxonomy"] = [typeof(GraphTaxonomy)],
         ["microsoft-todo"] = [typeof(GraphToDo)],
         ["microsoft-workbooks"] = [typeof(GraphWorkbooks)],
         ["microsoft-onenote"] = [typeof(GraphOneNote), typeof(GraphOneNoteCrud)],
         ["microsoft-onedrive"] = [typeof(GraphOneDrive)],
         ["microsoft-users"] = [typeof(GraphUsers)],
         ["microsoft-user-management"] = [typeof(GraphUserManagement)],
+        ["microsoft-user-photo"] = [typeof(GraphUserPhotos)],
         ["microsoft-teams"] = [typeof(GraphTeams)],
         ["microsoft-lists"] = [typeof(GraphLists)],
         ["microsoft-list-items"] = [typeof(GraphListItems)],
@@ -109,7 +113,24 @@ public static class MicrosoftGraphTools
             (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal)) ||
             path == "/beta/security/auditLog/queries" && method == HttpMethod.Post ||
             AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path) ||
-            AllowedPlannerWrite(method, path) || AllowedDeviceWrite(method, path) || AllowedProfileCardWrite(method, path);
+            AllowedPlannerWrite(method, path) || AllowedDeviceWrite(method, path) || AllowedProfileCardWrite(method, path) ||
+            AllowedSearchConfigurationWrite(method, path) || AllowedTaxonomyWrite(method, path);
+
+        private static bool AllowedSearchConfigurationWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "search", "bookmarks" or "acronyms" or "qnas"]) => true,
+            ("PATCH" or "DELETE", ["", "beta", "search", "bookmarks" or "acronyms" or "qnas", { Length: > 0 }]) => true,
+            _ => false,
+        };
+
+        private static bool AllowedTaxonomyWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "termStore", "groups", { Length: > 0 }, "sets"]) => true,
+            ("POST", ["", "beta", "termStore", "sets", { Length: > 0 }, "terms"]) => true,
+            ("PATCH" or "DELETE", ["", "beta", "termStore", "sets", { Length: > 0 }]) => true,
+            ("PATCH" or "DELETE", ["", "beta", "termStore", "sets", { Length: > 0 }, "terms", { Length: > 0 }]) => true,
+            _ => false,
+        };
 
         private static bool AllowedProfileCardWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
         {

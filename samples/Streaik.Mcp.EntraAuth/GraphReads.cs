@@ -59,6 +59,12 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
                 throw new McpProtocolException(message, response.StatusCode == HttpStatusCode.NotFound
                     ? McpErrorCode.ResourceNotFound : McpErrorCode.InternalError);
             }
+            if (mimeType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                var responseMimeType = response.Content.Headers.ContentType?.MediaType;
+                if (responseMimeType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true) mimeType = responseMimeType;
+                return BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, mimeType);
+            }
             if (mimeType == "application/octet-stream")
                 return BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, mimeType);
             if (allowReportDownload && response.Content.Headers.ContentType?.MediaType == "text/csv") mimeType = "text/csv";
