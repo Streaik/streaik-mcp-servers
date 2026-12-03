@@ -19,6 +19,8 @@ public static class MicrosoftGraphTools
     {
         services.AddScoped<GraphToolSession>();
         services.AddScoped<GraphToolFiles>();
+        services.AddScoped<OneDriveSkillFiles>();
+        SkillFileDownloads.AddServices(services);
         services.AddScoped<GraphWorkspaceContent>();
         SharePointPromptModel.AddServices(services);
         services.AddHttpClient(HttpClientName, client =>
@@ -38,6 +40,8 @@ public static class MicrosoftGraphTools
         ["microsoft-onedrive"] = [typeof(GraphOneDrive)],
         ["microsoft-users"] = [typeof(GraphUsers)],
         ["microsoft-user-management"] = [typeof(GraphUserManagement)],
+        ["microsoft-teams"] = [typeof(GraphTeams)],
+        ["onedrive-skills-editor"] = [typeof(OneDriveSkillsEditor)],
         ["sharepoint"] = [typeof(SharePointSearch)],
     }.ToDictionary(entry => entry.Key, entry => entry.Value.SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static))
         .Where(method => method.IsDefined(typeof(McpServerToolAttribute))).ToArray(), StringComparer.Ordinal);
@@ -79,7 +83,21 @@ public static class MicrosoftGraphTools
             path.StartsWith("/beta/me/", StringComparison.Ordinal) || path.StartsWith("/beta/drives/", StringComparison.Ordinal) ||
             path.StartsWith("/beta/sites/", StringComparison.Ordinal) || method == HttpMethod.Get &&
             (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal)) ||
-            AllowedDirectoryWrite(method, path);
+            AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path);
+
+        private static bool AllowedTeamsWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "teams"]) => true,
+            ("POST", ["", "beta", "teams", { Length: > 0 }, "channels" or "members"]) => true,
+            ("POST", ["", "beta", "teams", { Length: > 0 }, "channels", { Length: > 0 }, "messages"]) => true,
+            ("POST", ["", "beta", "teams", { Length: > 0 }, "channels", { Length: > 0 }, "messages", { Length: > 0 }, "replies"]) => true,
+            ("POST", ["", "beta", "groups", { Length: > 0 }, "events"]) => true,
+            ("PATCH", ["", "beta", "teams", { Length: > 0 }]) => true,
+            ("PATCH" or "DELETE", ["", "beta", "teams", { Length: > 0 }, "channels" or "members", { Length: > 0 }]) => true,
+            ("DELETE", ["", "beta", "groups", { Length: > 0 }]) => true,
+            ("PUT", ["", "beta", "teams", { Length: > 0 }, "photo", "$value" or "%24value"]) => true,
+            _ => false,
+        };
 
         private static bool AllowedDirectoryWrite(HttpMethod method, string path) => method.Method switch
         {

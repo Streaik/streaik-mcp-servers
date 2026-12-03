@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Microsoft.AspNetCore.WebUtilities;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Streaik.Mcp.Servers;
@@ -36,6 +37,8 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
             using var client = clients.CreateClient(HttpClientName);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            if (uri.AbsolutePath is "/beta/groups" or "/beta/users" && QueryHelpers.ParseQuery(uri.Query).ContainsKey("$search"))
+                request.Headers.TryAddWithoutValidation("ConsistencyLevel", "eventual");
             using var response = await client.SendAsync(request, ct);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw Failure("Microsoft Graph denied access to this resource. Check the signed-in user's access and delegated consent.");

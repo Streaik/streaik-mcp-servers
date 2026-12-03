@@ -39,12 +39,13 @@ internal sealed class GraphMcp
         if (_entry.Instructions is { } instructions) session.ServerInstructions = instructions;
         session.ToolCollection = MicrosoftGraphTools.Create(_entry.Id, session.ServerInfo.Icons);
         // Handlers preserve order and multiple catalog entries with the same URI template.
-        session.Handlers = new McpServerHandlers
+        session.Handlers = new McpServerHandlers();
+        if (_resources.Resources.Count != 0 || _templates.ResourceTemplates.Count != 0)
         {
-            ListResourcesHandler = (_, _) => ValueTask.FromResult(_resources),
-            ListResourceTemplatesHandler = (_, _) => ValueTask.FromResult(_templates),
-            ReadResourceHandler = ReadAsync,
-        };
+            session.Handlers.ListResourcesHandler = (_, _) => ValueTask.FromResult(_resources);
+            session.Handlers.ListResourceTemplatesHandler = (_, _) => ValueTask.FromResult(_templates);
+            session.Handlers.ReadResourceHandler = ReadAsync;
+        }
         if (_prompts.Count == 0) return;
         session.Handlers.ListPromptsHandler = (_, _) => ValueTask.FromResult(new ListPromptsResult { Prompts = _prompts.Select(item => item.Template).ToArray() });
         session.Handlers.GetPromptHandler = (request, _) => ValueTask.FromResult(GetPrompt(request.Params!));

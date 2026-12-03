@@ -186,6 +186,8 @@ internal sealed class McpBearerHandler(IOptionsMonitor<AuthenticationSchemeOptio
 
 internal sealed class McpOnBehalfOf(IHttpContextAccessor accessor, IEntraTokens tokens) : IMcpOnBehalfOf
 {
+    public string? ApplicationId => accessor.HttpContext?.Features.Get<ValidatedMcpAccess>()?.Resource.Profile.ClientId;
+
     public async Task<string> GetAccessTokenAsync(string target, CancellationToken cancellationToken = default)
     {
         var context = accessor.HttpContext;
