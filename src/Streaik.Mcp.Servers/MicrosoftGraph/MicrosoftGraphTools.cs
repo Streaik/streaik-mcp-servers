@@ -48,6 +48,9 @@ public static class MicrosoftGraphTools
         ["microsoft-teams"] = [typeof(GraphTeams)],
         ["microsoft-lists"] = [typeof(GraphLists)],
         ["microsoft-list-items"] = [typeof(GraphListItems)],
+        ["microsoft-sites"] = [typeof(GraphSites)],
+        ["microsoft-sharepoint-pages"] = [typeof(GraphSharePointPages)],
+        ["microsoft-contacts"] = [typeof(GraphContacts)],
         ["onedrive-skills-editor"] = [typeof(OneDriveSkillsEditor)],
         ["sharepoint"] = [typeof(SharePointSearch)],
     }.ToDictionary(entry => entry.Key, entry => entry.Value.SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static))

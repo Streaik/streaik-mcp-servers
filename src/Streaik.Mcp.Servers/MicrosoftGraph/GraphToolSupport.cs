@@ -98,7 +98,7 @@ internal static class GraphToolSupport
 
     internal static T Elicit<T>(this RequestContext<CallToolRequestParams> context, T defaults,
         CancellationToken ct = default, string? message = null, T? noFormFallback = null,
-        string? targetId = null, string? secretArgument = null) where T : class, new()
+        string? targetId = null, string? secretArgument = null, bool preserveOmittedValues = false) where T : class, new()
     {
         var type = typeof(T);
         var fields = type.GetProperties().ToDictionary(p => p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? p.Name);
@@ -113,7 +113,7 @@ internal static class GraphToolSupport
             schema, ct, context.ElicitationStateSuffix(message, targetId, secretArgument));
         if (values is null)
             return noFormFallback ?? defaults;
-        var input = new T();
+        var input = preserveOmittedValues ? defaults : new T();
         foreach (var (name, value) in values)
         {
             var field = fields[name];
