@@ -145,6 +145,9 @@ public sealed partial class BridgeTests
     [InlineData("microsoft-onenote", "https://graph.microsoft.com/beta/me/onenote/pages/0-abcd!123/content")]
     [InlineData("microsoft-users", "https://graph.microsoft.com/beta/users/ada%40example.test/presence")]
     [InlineData("microsoft-user-management", "https://graph.microsoft.com/beta/directory/deletedItems/microsoft.graph.user")]
+    [InlineData("microsoft-lists", "https://graph.microsoft.com/beta/sites/site-1/lists/list-1/columns?$select=id,name,displayName,description,required,readOnly,type")]
+    [InlineData("microsoft-list-items", "https://graph.microsoft.com/beta/sites/site-1/lists/list-1/items/7?$expand=fields($select=Title,ID,Created,Modified,Author,Editor)&$select=id,createdDateTime,lastModifiedDateTime")]
+    [InlineData("microsoft-groups", "https://graph.microsoft.com/beta/groups/group-1/transitiveMembers?$top=100&$select=id,displayName,userPrincipalName,mail")]
     public async Task CatalogCapabilitiesReadThroughResourceBoundDelegation(string id, string uri)
     {
         await using var host = await Fixture.StartAsync();
@@ -164,7 +167,7 @@ public sealed partial class BridgeTests
         var capabilities = discovered.GetProperty("capabilities");
         Assert.True(capabilities.TryGetProperty("resources", out _));
         Assert.Equal(definition.GetProperty("prompts").GetArrayLength() > 0, capabilities.TryGetProperty("prompts", out _));
-        Assert.True(capabilities.TryGetProperty("tools", out _));
+        Assert.Equal(id != "microsoft-groups", capabilities.TryGetProperty("tools", out _));
         foreach (var (method, property) in new[] { ("resources/list", "resources"), ("resources/templates/list", "resourceTemplates") })
         {
             var result = (await ReadRpc(await host.McpAsync(endpoint, token, method))).GetProperty("result");

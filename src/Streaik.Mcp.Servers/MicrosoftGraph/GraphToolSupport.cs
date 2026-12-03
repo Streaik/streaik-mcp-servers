@@ -109,12 +109,8 @@ internal static class GraphToolSupport
             Properties = fields.ToDictionary(field => field.Key, field => Schema(field.Value, defaults)),
             Required = fields.Where(field => field.Value.IsDefined(typeof(RequiredAttribute))).Select(field => field.Key).ToList(),
         };
-        // Bind a resumed form to the original tool arguments and any resolved confirmation target.
-        var arguments = context.Params?.Arguments?.Where(pair => pair.Key != secretArgument).OrderBy(pair => pair.Key, StringComparer.Ordinal);
-        var binding = targetId is null ? JsonSerializer.Serialize(new { arguments, message })
-            : JsonSerializer.Serialize(new { arguments, message, targetId });
-        var suffix = ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(binding)));
-        var values = context.ElicitForm(key, message is null ? description : string.Format(CultureInfo.InvariantCulture, description, message), schema, ct, suffix);
+        var values = context.ElicitForm(key, message is null ? description : string.Format(CultureInfo.InvariantCulture, description, message),
+            schema, ct, context.ElicitationStateSuffix(message, targetId, secretArgument));
         if (values is null)
             return noFormFallback ?? defaults;
         var input = new T();
@@ -142,6 +138,16 @@ internal static class GraphToolSupport
             { throw new ToolElicitationException($"Invalid elicitation value for {name}."); }
         }
         return input;
+    }
+
+    // Bind a resumed form to the original tool arguments and any resolved confirmation target.
+    internal static string ElicitationStateSuffix(this RequestContext<CallToolRequestParams> context,
+        string? message = null, string? targetId = null, string? secretArgument = null)
+    {
+        var arguments = context.Params?.Arguments?.Where(pair => pair.Key != secretArgument).OrderBy(pair => pair.Key, StringComparer.Ordinal);
+        var binding = targetId is null ? JsonSerializer.Serialize(new { arguments, message })
+            : JsonSerializer.Serialize(new { arguments, message, targetId });
+        return ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(binding)));
     }
 
     internal static Task<(T, CallToolResult?, ElicitResult?)> TryElicit<T>(this RequestContext<CallToolRequestParams> context,
