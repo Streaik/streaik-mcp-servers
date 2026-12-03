@@ -20,12 +20,7 @@ internal static class AnthropicToolSupport
         {
             try
             {
-                var json = await action(token);
-                return new CallToolResult
-                {
-                    Content = [new TextContentBlock { Text = json.ToJsonString() }],
-                    StructuredContent = JsonSerializer.SerializeToElement(json),
-                };
+                return LocalToolSupport.Structured(await action(token));
             }
             catch (ValidationException ex) { return ProviderToolSupport.Failure(ex.Message); }
             catch (UnauthorizedAccessException ex) { return ProviderToolSupport.Failure(ex.Message); }

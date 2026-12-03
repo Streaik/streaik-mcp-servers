@@ -12,6 +12,9 @@ using Streaik.Mcp.Servers.Anthropic.Agents;
 using Streaik.Mcp.Servers.Anthropic.Environments;
 using Streaik.Mcp.Servers.Anthropic.MemoryStores;
 using Streaik.Mcp.Servers.Anthropic.Vaults;
+using Streaik.Mcp.Servers.Google.AgentEditor;
+using Streaik.Mcp.Servers.Google.Agents;
+using Streaik.Mcp.Servers.OpenAI.Agents;
 using Streaik.Mcp.Servers.Rijksoverheid;
 using Streaik.Providers;
 using Streaik.Providers.OpenAI;
@@ -25,6 +28,11 @@ public static class McpHosting
     {
         ["openai-images"] = new(_ => OpenAIImages.CreateTools(), OpenAIProvider.Id, "api.openai.com"),
         ["google-images"] = new(_ => GoogleImages.CreateTools(), "google", "generativelanguage.googleapis.com"),
+        ["google-agents"] = new(_ => AgentToolSupport.CreateTools(typeof(GoogleAgents)), "google", "generativelanguage.googleapis.com", ReadResource: AgentApi.Google.ReadAsync),
+        ["openai-agents"] = new(_ => AgentToolSupport.CreateTools(typeof(OpenAIAgents)), OpenAIProvider.Id, "api.openai.com", ReadResource: AgentApi.OpenAI.ReadAsync),
+        ["google-agent-editor"] = new(_ => AgentToolSupport.CreateTools(typeof(GoogleAgentEditor)), "google", "generativelanguage.googleapis.com",
+            DelegatedOnly: true, CentralHeader: "x-goog-api-key"),
+        [AzureVault.ServerId] = new(_ => AgentToolSupport.CreateTools(typeof(AzureVault)), ReadResource: AzureVault.ReadAsync, DelegatedOnly: true),
         ["anthropic-skills"] = new(AnthropicSkills.CreateTools, "anthropic", AnthropicApi.Host, ReadResource: AnthropicResources.Reader("skills")),
         ["anthropic-agents"] = AnthropicServer("agents", typeof(AnthropicAgents)),
         ["anthropic-environments"] = AnthropicServer("environments", typeof(AnthropicEnvironments)),
@@ -48,7 +56,7 @@ public static class McpHosting
         ["stedin-eklok"] = new(ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EKlokApi)),
     };
 
-    private static readonly ServerEntry[] Servers = McpCatalog.Servers.Values.Where(entry => entry.Obo is null)
+    private static readonly ServerEntry[] Servers = McpCatalog.Servers.Values.Where(entry => entry.Obo is null || Implementations.ContainsKey(entry.Id))
         .Select(entry =>
         {
             if (!Implementations.TryGetValue(entry.Id, out var implementation))
@@ -57,11 +65,16 @@ public static class McpHosting
             ProviderBinding? credentials = null;
             if (implementation.Provider is { } provider)
             {
-                var header = entry.Server.GetProperty("remotes")[0].GetProperty("headers")[0];
-                var format = header.TryGetProperty("value", out var value) ? value.GetString() : null;
-                var separator = format?.IndexOf(' ') ?? -1;
-                credentials = new(entry.Id, provider, implementation.ProviderHost!, header.GetProperty("name").GetString()!,
-                    separator > 0 ? format![..separator] : null, implementation.HeaderOnly);
+                if (implementation.CentralHeader is { } centralHeader)
+                    credentials = new(entry.Id, provider, implementation.ProviderHost!, centralHeader, null);
+                else
+                {
+                    var header = entry.Server.GetProperty("remotes")[0].GetProperty("headers")[0];
+                    var format = header.TryGetProperty("value", out var value) ? value.GetString() : null;
+                    var separator = format?.IndexOf(' ') ?? -1;
+                    credentials = new(entry.Id, provider, implementation.ProviderHost!, header.GetProperty("name").GetString()!,
+                        separator > 0 ? format![..separator] : null, implementation.HeaderOnly);
+                }
             }
 
             return new ServerEntry(entry, implementation, credentials, new CatalogPrompts(entry),
@@ -92,6 +105,10 @@ public static class McpHosting
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).AddHttpMessageHandler(() => new ProviderErrors("Google"));
         services.AddHttpClient("mcp-anthropic", c => c.BaseAddress = new Uri("https://api.anthropic.com/"))
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).AddHttpMessageHandler(() => new ProviderErrors("Anthropic"));
+        services.AddHttpClient(AgentApi.OpenAIClient).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(ProviderHandler);
+        services.AddHttpClient(AzureVault.ClientName).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(ProviderHandler);
+        services.AddHttpClient(AgentFileInputs.ClientName, c => c.Timeout = TimeSpan.FromSeconds(20)).RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseCookies = false, UseProxy = false, AllowAutoRedirect = false });
         services.AddHttpClient(AnthropicInputs.ClientName).RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseCookies = false, UseProxy = false, AllowAutoRedirect = false });
         services.AddScoped<OmgevingswetClient>();
@@ -126,10 +143,11 @@ public static class McpHosting
         foreach (var server in Servers)
         {
             var id = server.Catalog.Id;
-            var managed = access.IsManaged(id);
+            if (server.Implementation.DelegatedOnly && string.IsNullOrWhiteSpace(authorizationPolicy)) continue;
+            var managed = server.Implementation.DelegatedOnly || access.IsManaged(id);
             if (managed && (string.IsNullOrWhiteSpace(authorizationPolicy) ||
                 !app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IMcpOnBehalfOf))))
-                throw new InvalidOperationException($"Managed MCP '{id}' requires Microsoft OAuth and Graph OBO configuration.");
+                throw new InvalidOperationException($"Managed MCP '{id}' requires Microsoft OAuth and delegated OBO configuration.");
 
             var endpoint = app.MapStreaikMcpTransport($"/{id}", server.Catalog.Server, session =>
             {
@@ -157,7 +175,7 @@ public static class McpHosting
     public static void MapStreaikMcpAccessMetadata(this WebApplication app, bool graphObo)
     {
         var access = app.Services.GetRequiredService<McpProviderAccess>();
-        var modes = Servers.Where(server => server.Credentials is not null).ToDictionary(server => server.Catalog.Id,
+        var modes = Servers.Where(server => server.Credentials is not null && !server.Implementation.DelegatedOnly).ToDictionary(server => server.Catalog.Id,
             server => access.IsManaged(server.Catalog.Id) ? "delegated" : "headers", StringComparer.Ordinal);
         app.MapGet("/.well-known/streaik-mcp-access", (HttpContext context) =>
         {
@@ -203,7 +221,7 @@ public static class McpHosting
 
     private sealed record ServerDefinition(Func<bool, McpServerPrimitiveCollection<McpServerTool>>? CreateTools = null, string? Provider = null, string? ProviderHost = null,
         McpRequestHandler<CompleteRequestParams, CompleteResult>? Complete = null, bool HeaderOnly = false,
-        McpRequestHandler<ReadResourceRequestParams, ReadResourceResult>? ReadResource = null);
+        McpRequestHandler<ReadResourceRequestParams, ReadResourceResult>? ReadResource = null, bool DelegatedOnly = false, string? CentralHeader = null);
 
     private sealed record ProviderEndpoint(ProviderBinding? Binding, bool Managed);
 

@@ -12,7 +12,7 @@ namespace Streaik.Mcp.EntraAuth;
 internal sealed class GraphMcp
 {
     private static readonly Lazy<Dictionary<string, GraphMcp>> Catalog = new(() => McpCatalog.Servers.Values
-        .Where(entry => entry.Obo is not null)
+        .Where(entry => entry.Obo is not null && !McpHosting.ServerIds.Contains(entry.Id, StringComparer.Ordinal))
         .ToDictionary(entry => entry.Id, entry => new GraphMcp(entry), StringComparer.Ordinal));
     private readonly McpCatalog.Entry _entry;
     private readonly ListResourcesResult _resources;

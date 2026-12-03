@@ -16,7 +16,7 @@ internal static class AnthropicInputs
     {
         var uri = ParseLink(link);
         return IsMicrosoftLink(uri)
-            ? services.GetRequiredService<DelegatedFiles>().ReadAnthropicFileAsync(uri, MaxSchemaBytes, ct)
+            ? services.GetRequiredService<DelegatedFiles>().ReadMicrosoftFileAsync(uri, MaxSchemaBytes, ct)
             : ReadPublicAsync(services, uri, MaxSchemaBytes, ct);
     }
 

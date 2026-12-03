@@ -30,7 +30,7 @@ internal sealed partial class DelegatedFiles(IHttpContextAccessor context, IServ
     }
 
     internal static bool IsMicrosoftHost(Uri uri) => uri.IdnHost.EndsWith(".sharepoint.com", StringComparison.OrdinalIgnoreCase)
-        || uri.IdnHost.Equals("1drv.ms", StringComparison.OrdinalIgnoreCase);
+        || uri.IdnHost is "1drv.ms" or "onedrive.live.com";
 
     internal async Task AuthorizeAsync(CancellationToken ct)
     {
@@ -51,9 +51,9 @@ internal sealed partial class DelegatedFiles(IHttpContextAccessor context, IServ
         return new ImageInput(mime!, await DownloadAsync(Drive(item), Id(item), ImageInputs.MaxImageBytes, ct));
     }
 
-    internal async Task<byte[]> ReadAnthropicFileAsync(Uri uri, int limit, CancellationToken ct)
+    internal async Task<byte[]> ReadMicrosoftFileAsync(Uri uri, int limit, CancellationToken ct)
     {
-        if (!(IsMicrosoftHost(uri) || uri.IdnHost == "onedrive.live.com"))
+        if (!IsMicrosoftHost(uri))
             throw new ArgumentException("Supply a SharePoint or OneDrive file link.");
         var item = await ResolveAsync(uri, ct);
         if (!IsObject(item, "file")) throw new ArgumentException("The Microsoft link must point to a file.");
@@ -216,7 +216,7 @@ internal sealed partial class DelegatedFiles(IHttpContextAccessor context, IServ
         // Only Graph can provide the preauthenticated URL. Do not follow further redirects or attach any headers from Graph.
         if (graph.Headers.Location is not { IsAbsoluteUri: true } location || !SafeWebUrl(location) ||
             !(location.IdnHost.EndsWith(".sharepoint.com", StringComparison.OrdinalIgnoreCase) ||
-              (toolToken is not null && location.IdnHost.EndsWith(".files.1drv.com", StringComparison.OrdinalIgnoreCase))))
+              location.IdnHost.EndsWith(".files.1drv.com", StringComparison.OrdinalIgnoreCase)))
             throw new DelegatedFileException("Microsoft Graph returned an unsupported file download URL.");
         using var client = clients.CreateClient(DownloadClient);
         using var response = await client.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, timeout.Token);

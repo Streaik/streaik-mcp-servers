@@ -85,7 +85,9 @@ internal sealed class EntraProfiles
         var servers = McpCatalog.Servers.Where(pair => pair.Value.Obo is not null || access.IsManaged(pair.Key)).ToDictionary(pair => pair.Key, pair =>
         {
             var (id, entry) = pair;
-            if (entry.Obo is { } obo && (obo.Count != 1 || (SharePointMcpTools.IsClassicServer(id)
+            if (entry.Obo is { } obo && (obo.Count != 1 || (id == AzureVault.ServerId
+                ? !obo.TryGetValue(AzureVault.ScopeTarget, out var vaultScope) || vaultScope != AzureVault.Scope
+                : SharePointMcpTools.IsClassicServer(id)
                 ? !obo.TryGetValue(SharePointMcpTools.ScopeKey, out var template) || template != SharePointMcpTools.ScopeTemplate
                 : !obo.TryGetValue(GraphReads.Target, out var scopes) || !IsDownstreamScopeSet(scopes, GraphReads.Origin + "/"))))
                 throw Invalid($"MCP catalog OBO scopes for '{id}'");
