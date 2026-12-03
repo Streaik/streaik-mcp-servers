@@ -36,6 +36,8 @@ public static class MicrosoftGraphTools
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
         ["microsoft-onenote"] = [typeof(GraphOneNote), typeof(GraphOneNoteCrud)],
         ["microsoft-onedrive"] = [typeof(GraphOneDrive)],
+        ["microsoft-users"] = [typeof(GraphUsers)],
+        ["microsoft-user-management"] = [typeof(GraphUserManagement)],
         ["sharepoint"] = [typeof(SharePointSearch)],
     }.ToDictionary(entry => entry.Key, entry => entry.Value.SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static))
         .Where(method => method.IsDefined(typeof(McpServerToolAttribute))).ToArray(), StringComparer.Ordinal);
@@ -76,7 +78,15 @@ public static class MicrosoftGraphTools
         private static bool AllowedPath(HttpMethod method, string path) => path == "/beta/search/query" && method == HttpMethod.Post ||
             path.StartsWith("/beta/me/", StringComparison.Ordinal) || path.StartsWith("/beta/drives/", StringComparison.Ordinal) ||
             path.StartsWith("/beta/sites/", StringComparison.Ordinal) || method == HttpMethod.Get &&
-            (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal));
+            (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal)) ||
+            AllowedDirectoryWrite(method, path);
+
+        private static bool AllowedDirectoryWrite(HttpMethod method, string path) => method.Method switch
+        {
+            "POST" => path == "/beta/users" || path.Split('/') is ["", "beta", "groups", { Length: > 0 }, "members", "$ref"],
+            "PATCH" or "DELETE" => path.Split('/') is ["", "beta", "users", { Length: > 0 }],
+            _ => false,
+        };
     }
 }
 

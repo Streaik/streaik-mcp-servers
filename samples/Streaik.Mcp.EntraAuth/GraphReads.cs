@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using Streaik.Mcp.Servers;
 
 namespace Streaik.Mcp.EntraAuth;
@@ -18,11 +19,12 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
         {
             client.Timeout = TimeSpan.FromSeconds(15);
             client.MaxResponseContentBufferSize = 4 * 1024 * 1024;
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        }).RemoveAllLoggers() // Directory filters and user principal names are private user data.
+          .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
     }
 
     // The caller must match its validated URI against the current resource-bound server's catalog.
-    internal async Task<string> ReadAsync(Uri uri, CancellationToken ct)
+    internal async Task<ResourceContents> ReadAsync(Uri uri, string input, string? mimeType, CancellationToken ct)
     {
         string token;
         try { token = await obo.GetAccessTokenAsync(Target, ct); }
@@ -42,7 +44,9 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 throw Failure("Microsoft Graph is busy. Try again later.");
             if (!response.IsSuccessStatusCode) throw Failure("Microsoft Graph could not read this resource.");
-            return await response.Content.ReadAsStringAsync(ct);
+            if (mimeType == "application/octet-stream")
+                return BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, mimeType);
+            return new TextResourceContents { Uri = input, MimeType = mimeType, Text = await response.Content.ReadAsStringAsync(ct) };
         }
         catch (Exception error) when (!ct.IsCancellationRequested && error is HttpRequestException or OperationCanceledException or FormatException)
         { throw Failure("Microsoft Graph could not read this resource."); }

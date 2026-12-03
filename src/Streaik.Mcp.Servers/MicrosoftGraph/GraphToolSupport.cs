@@ -97,7 +97,8 @@ internal static class GraphToolSupport
         }, cancellationToken: cancellationToken) : Task.CompletedTask;
 
     internal static T Elicit<T>(this RequestContext<CallToolRequestParams> context, T defaults,
-        CancellationToken ct = default, string? message = null, T? noFormFallback = null) where T : class, new()
+        CancellationToken ct = default, string? message = null, T? noFormFallback = null,
+        string? targetId = null, string? secretArgument = null) where T : class, new()
     {
         var type = typeof(T);
         var fields = type.GetProperties().ToDictionary(p => p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? p.Name);
@@ -109,7 +110,9 @@ internal static class GraphToolSupport
             Required = fields.Where(field => field.Value.IsDefined(typeof(RequiredAttribute))).Select(field => field.Key).ToList(),
         };
         // Bind a resumed form to the original tool arguments and any resolved confirmation target.
-        var binding = JsonSerializer.Serialize(new { arguments = context.Params?.Arguments?.OrderBy(pair => pair.Key, StringComparer.Ordinal), message });
+        var arguments = context.Params?.Arguments?.Where(pair => pair.Key != secretArgument).OrderBy(pair => pair.Key, StringComparer.Ordinal);
+        var binding = targetId is null ? JsonSerializer.Serialize(new { arguments, message })
+            : JsonSerializer.Serialize(new { arguments, message, targetId });
         var suffix = ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(binding)));
         var values = context.ElicitForm(key, message is null ? description : string.Format(CultureInfo.InvariantCulture, description, message), schema, ct, suffix);
         if (values is null)
@@ -145,9 +148,9 @@ internal static class GraphToolSupport
         T defaults, CancellationToken ct) where T : class, new() => Task.FromResult<(T, CallToolResult?, ElicitResult?)>((context.Elicit(defaults, ct), null, null));
 
     internal static async Task<CallToolResult> ConfirmAndDeleteAsync<T>(this RequestContext<CallToolRequestParams> context,
-        string expected, Func<CancellationToken, Task> execute, string success, CancellationToken ct) where T : class, IHasName, new()
+        string expected, Func<CancellationToken, Task> execute, string success, CancellationToken ct, string? targetId = null) where T : class, IHasName, new()
     {
-        var confirmation = context.Elicit(new T(), ct, expected, noFormFallback: new T { Name = expected });
+        var confirmation = context.Elicit(new T(), ct, expected, noFormFallback: new T { Name = expected }, targetId: targetId);
         if (!string.Equals(confirmation.Name?.Trim(), expected.Trim(), StringComparison.OrdinalIgnoreCase))
             return Error("Confirmation did not match the item ID. Nothing was deleted.");
         await execute(ct);

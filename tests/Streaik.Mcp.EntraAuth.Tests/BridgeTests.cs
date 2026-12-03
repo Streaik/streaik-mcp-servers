@@ -143,6 +143,8 @@ public sealed partial class BridgeTests
     [InlineData("microsoft-outlook-calendar", "https://graph.microsoft.com/beta/me/calendar/calendarView?startDateTime=2026-11-24T00%3A00%3A00Z&endDateTime=2026-11-25T00%3A00%3A00Z&$select=subject,start,end,location,organizer,isOnlineMeeting")]
     [InlineData("microsoft-outlook-mail", "https://graph.microsoft.com/beta/me/mailFolders/Inbox/messages?$top=15&$select=id,subject,from,receivedDateTime,isRead")]
     [InlineData("microsoft-onenote", "https://graph.microsoft.com/beta/me/onenote/pages/0-abcd!123/content")]
+    [InlineData("microsoft-users", "https://graph.microsoft.com/beta/users/ada%40example.test/presence")]
+    [InlineData("microsoft-user-management", "https://graph.microsoft.com/beta/directory/deletedItems/microsoft.graph.user")]
     public async Task CatalogCapabilitiesReadThroughResourceBoundDelegation(string id, string uri)
     {
         await using var host = await Fixture.StartAsync();
@@ -376,7 +378,7 @@ public sealed partial class BridgeTests
 
         internal static async Task<Fixture> StartAsync(bool bridge = true, bool headerAuth = false, bool directV1 = false,
             Dictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null, bool forwardScheme = false,
-            HttpMessageHandler? graphTools = null, HttpMessageHandler? sharePointPrompt = null)
+            HttpMessageHandler? graphTools = null, HttpMessageHandler? sharePointPrompt = null, HttpMessageHandler? graphReads = null)
         {
             var entra = new FakeEntra();
             var downstream = new FakeGraph();
@@ -415,7 +417,7 @@ public sealed partial class BridgeTests
             builder.Services.AddMcpOAuth(settings);
             builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
             builder.Services.AddHttpClient(EntraTokens.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => entra);
-            builder.Services.AddHttpClient(GraphReads.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => downstream);
+            builder.Services.AddHttpClient(GraphReads.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => graphReads ?? downstream);
             builder.Services.AddHttpClient(Streaik.Mcp.Servers.MicrosoftGraph.MicrosoftGraphTools.HttpClientName)
                 .ConfigurePrimaryHttpMessageHandler(() => graphTools ?? new ToolGraphStub(_ => throw new InvalidOperationException("Unexpected outbound Graph tool call.")));
             builder.Services.AddHttpClient("StreaikMcpSharePointPrompt")

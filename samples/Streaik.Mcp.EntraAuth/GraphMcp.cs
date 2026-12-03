@@ -57,8 +57,8 @@ internal sealed class GraphMcp
             _entry.Id == "sharepoint" && uri.AbsolutePath.EndsWith("/contentTypes", StringComparison.Ordinal))
             return await MicrosoftGraphTools.ReadWorkspaceResourceAsync(_entry.Id, request, ct);
 
-        var text = await request.Services!.GetRequiredService<GraphReads>().ReadAsync(uri, ct);
-        return new() { Contents = [new TextResourceContents { Uri = input, MimeType = match.MimeType, Text = text }] };
+        var content = await request.Services!.GetRequiredService<GraphReads>().ReadAsync(uri, input, match.MimeType, ct);
+        return new() { Contents = [content] };
     }
 
     private GetPromptResult GetPrompt(GetPromptRequestParams request)
