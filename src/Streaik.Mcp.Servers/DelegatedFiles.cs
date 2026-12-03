@@ -62,6 +62,9 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
         return (Name(item), FileMime(item)!, await DownloadAsync(Drive(item), Id(item), limit, ct, toolToken));
     }
 
+    internal Task<byte[]> DownloadDriveFileAsync(string driveId, string itemId, string toolToken, CancellationToken ct, int limit = 32 * 1024 * 1024) =>
+        DownloadAsync(EncodeId(driveId), EncodeId(itemId), limit, ct, toolToken);
+
     internal async Task<ImageFolder?> PrepareImageDestinationAsync(string? folderUrl, CancellationToken ct)
     {
         await AuthorizeAsync(ct);

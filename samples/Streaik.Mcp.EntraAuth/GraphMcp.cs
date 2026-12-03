@@ -26,8 +26,9 @@ internal sealed class GraphMcp
         _resources = entry.Capabilities.Deserialize<ListResourcesResult>(McpJsonUtilities.DefaultOptions)!;
         _templates = entry.Capabilities.Deserialize<ListResourceTemplatesResult>(McpJsonUtilities.DefaultOptions)!;
         _prompts = entry.Capabilities.GetProperty("prompts").Deserialize<List<CatalogPrompt>>(McpJsonUtilities.DefaultOptions)!;
-        _graphResources = _resources.Resources.Select(resource => new GraphResource(resource.Uri, resource.MimeType))
-            .Concat(_templates.ResourceTemplates.Select(template => new GraphResource(template.UriTemplate, template.MimeType))).ToArray();
+        _graphResources = _resources.Resources.Select(resource => (resource.Uri, resource.MimeType))
+            .Concat(_templates.ResourceTemplates.Select(template => (Uri: template.UriTemplate, template.MimeType)))
+            .Where(item => GraphResource.HasGraphPrefix(item.Uri)).Select(item => new GraphResource(item.Uri, item.MimeType)).ToArray();
     }
 
     internal static GraphMcp? Find(string id) => Catalog.Value.GetValueOrDefault(id);
@@ -35,6 +36,7 @@ internal sealed class GraphMcp
     internal void Configure(McpServerOptions session)
     {
         session.ServerInfo = _entry.CreateServerInfo();
+        if (_entry.Instructions is { } instructions) session.ServerInstructions = instructions;
         session.ToolCollection = MicrosoftGraphTools.Create(_entry.Id, session.ServerInfo.Icons);
         // Handlers preserve order and multiple catalog entries with the same URI template.
         session.Handlers = new McpServerHandlers
@@ -51,8 +53,9 @@ internal sealed class GraphMcp
     private async ValueTask<ReadResourceResult> ReadAsync(RequestContext<ReadResourceRequestParams> request, CancellationToken ct)
     {
         var input = request.Params?.Uri ?? "";
-        if (!GraphResource.TryGraphUri(input, out var uri) || _graphResources.FirstOrDefault(resource => resource.Matches(uri)) is not { } match)
-            throw new McpProtocolException("Resource not found in this MCP catalog.", McpErrorCode.ResourceNotFound);
+        if (!GraphResource.TryGraphUri(input, out var uri) || _graphResources.FirstOrDefault(resource => resource.Matches(uri)) is not { } match ||
+            _entry.Id == "sharepoint" && uri.AbsolutePath.EndsWith("/contentTypes", StringComparison.Ordinal))
+            return await MicrosoftGraphTools.ReadWorkspaceResourceAsync(_entry.Id, request, ct);
 
         var text = await request.Services!.GetRequiredService<GraphReads>().ReadAsync(uri, ct);
         return new() { Contents = [new TextResourceContents { Uri = input, MimeType = match.MimeType, Text = text }] };

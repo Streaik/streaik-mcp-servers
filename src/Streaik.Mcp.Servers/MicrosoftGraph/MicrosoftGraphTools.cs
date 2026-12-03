@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Graph.Beta;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -18,6 +19,8 @@ public static class MicrosoftGraphTools
     {
         services.AddScoped<GraphToolSession>();
         services.AddScoped<GraphToolFiles>();
+        services.AddScoped<GraphWorkspaceContent>();
+        SharePointPromptModel.AddServices(services);
         services.AddHttpClient(HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(20);
@@ -32,6 +35,8 @@ public static class MicrosoftGraphTools
         ["microsoft-outlook-mail"] = [typeof(GraphOutlookMail)],
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
         ["microsoft-onenote"] = [typeof(GraphOneNote), typeof(GraphOneNoteCrud)],
+        ["microsoft-onedrive"] = [typeof(GraphOneDrive)],
+        ["sharepoint"] = [typeof(SharePointSearch)],
     }.ToDictionary(entry => entry.Key, entry => entry.Value.SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static))
         .Where(method => method.IsDefined(typeof(McpServerToolAttribute))).ToArray(), StringComparer.Ordinal);
 
@@ -48,32 +53,51 @@ public static class MicrosoftGraphTools
         return collection;
     }
 
+    public static async ValueTask<ReadResourceResult> ReadWorkspaceResourceAsync(string id, RequestContext<ReadResourceRequestParams> request, CancellationToken ct)
+    {
+        if (id is not ("microsoft-onedrive" or "sharepoint"))
+            throw new McpProtocolException("Resource not found in this MCP catalog.", McpErrorCode.ResourceNotFound);
+        try { return await request.Services!.GetRequiredService<GraphWorkspaceContent>().ReadAsync(request.Params?.Uri ?? "", id == "sharepoint", ct); }
+        catch (Exception e) when (e is GraphToolException or DelegatedFileException or ArgumentException or System.Text.Json.JsonException or HttpRequestException)
+        { throw new McpProtocolException("Microsoft Graph could not read this resource. Check the URL and the signed-in user's access.", McpErrorCode.InternalError); }
+    }
+
     private sealed class GraphOriginHandler : DelegatingHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (request.RequestUri is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0, Fragment.Length: 0 } uri ||
-                uri.IdnHost != Target || !uri.AbsolutePath.StartsWith("/beta/me/", StringComparison.Ordinal))
+                uri.IdnHost != Target || !AllowedPath(request.Method, uri.AbsolutePath))
                 throw new InvalidOperationException("Invalid Microsoft Graph tool endpoint.");
 
             return base.SendAsync(request, cancellationToken);
         }
+
+        private static bool AllowedPath(HttpMethod method, string path) => path == "/beta/search/query" && method == HttpMethod.Post ||
+            path.StartsWith("/beta/me/", StringComparison.Ordinal) || path.StartsWith("/beta/drives/", StringComparison.Ordinal) ||
+            path.StartsWith("/beta/sites/", StringComparison.Ordinal) || method == HttpMethod.Get &&
+            (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal));
     }
 }
 
 internal sealed class GraphToolSession(IHttpClientFactory clients, IMcpOnBehalfOf obo) : IDisposable
 {
     private HttpClient? client;
+    private string? token;
+
+    internal async Task<string> GetTokenAsync(CancellationToken ct)
+    {
+        try { return token ??= await obo.GetAccessTokenAsync(MicrosoftGraphTools.Target, ct); }
+        catch (Exception error) when (error is UnauthorizedAccessException or InvalidOperationException or HttpRequestException)
+        { throw new GraphToolException("Microsoft Graph delegated access was not granted. Check the configured scopes and consent."); }
+    }
 
     internal async Task<HttpClient> GetHttpAsync(CancellationToken ct)
     {
         if (client is not null) return client;
-        string token;
-        try { token = await obo.GetAccessTokenAsync(MicrosoftGraphTools.Target, ct); }
-        catch (Exception error) when (error is UnauthorizedAccessException or InvalidOperationException or HttpRequestException)
-        { throw new GraphToolException("Microsoft Graph delegated access was not granted. Check the configured scopes and consent."); }
+        var accessToken = await GetTokenAsync(ct);
         client = clients.CreateClient(MicrosoftGraphTools.HttpClientName);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         return client;
     }
 

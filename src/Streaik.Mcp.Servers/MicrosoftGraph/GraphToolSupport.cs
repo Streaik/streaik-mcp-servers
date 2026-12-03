@@ -97,7 +97,7 @@ internal static class GraphToolSupport
         }, cancellationToken: cancellationToken) : Task.CompletedTask;
 
     internal static T Elicit<T>(this RequestContext<CallToolRequestParams> context, T defaults,
-        CancellationToken ct = default, string? message = null, bool requireForm = false, T? noFormFallback = null) where T : class, new()
+        CancellationToken ct = default, string? message = null, T? noFormFallback = null) where T : class, new()
     {
         var type = typeof(T);
         var fields = type.GetProperties().ToDictionary(p => p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? p.Name);
@@ -113,7 +113,7 @@ internal static class GraphToolSupport
         var suffix = ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(binding)));
         var values = context.ElicitForm(key, message is null ? description : string.Format(CultureInfo.InvariantCulture, description, message), schema, ct, suffix);
         if (values is null)
-            return requireForm ? throw new ToolElicitationException("This operation requires explicit confirmation in a client that supports elicitation.") : noFormFallback ?? defaults;
+            return noFormFallback ?? defaults;
         var input = new T();
         foreach (var (name, value) in values)
         {

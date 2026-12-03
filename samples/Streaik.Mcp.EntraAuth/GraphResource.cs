@@ -15,8 +15,8 @@ internal sealed partial class GraphResource
     internal GraphResource(string template, string? mimeType)
     {
         // Split before URI escaping so the catalog's simple {variables} remain intact.
-        if (!template.StartsWith(GraphReads.Origin + "/beta/", StringComparison.Ordinal))
-            throw new InvalidOperationException("An imported Graph resource must target the Microsoft Graph beta endpoint.");
+        if (!HasGraphPrefix(template))
+            throw new InvalidOperationException("An imported Graph resource must target Microsoft Graph.");
         var parts = template[GraphReads.Origin.Length..].Split('?', 2);
         _segments = parts[0].Split('/');
         _query = parts.Length == 2 ? QueryHelpers.ParseQuery(parts[1]) : new();
@@ -26,24 +26,28 @@ internal sealed partial class GraphResource
     internal static bool TryGraphUri(string input, [NotNullWhen(true)] out Uri? uri)
     {
         uri = null;
-        return input.Length <= 8192 && input.StartsWith(GraphReads.Origin + "/beta/", StringComparison.Ordinal) &&
+        return input.Length <= 8192 && HasGraphPrefix(input) &&
             !input.Contains('\\') && !input.Any(char.IsControl) && Uri.TryCreate(input, UriKind.Absolute, out uri) &&
             uri.Scheme == Uri.UriSchemeHttps && uri.Host == "graph.microsoft.com" && uri.IsDefaultPort && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
     }
 
+    internal static bool HasGraphPrefix(string input) => input.StartsWith(GraphReads.Origin + "/beta/", StringComparison.Ordinal) ||
+        input.StartsWith(GraphReads.Origin + "/v1.0/", StringComparison.Ordinal);
+
     internal bool Matches(Uri uri)
     {
         var segments = uri.AbsolutePath.Split('/');
+        var folder = Array.IndexOf(_segments, "{folderPath}:");
+        if (folder >= 0 && segments.Length > _segments.Length)
+        {
+            var end = folder + segments.Length - _segments.Length + 1;
+            segments = [.. segments[..folder], string.Join('/', segments[folder..end]), .. segments[end..]];
+        }
         if (segments.Length != _segments.Length) return false;
         for (var i = 0; i < segments.Length; i++)
         {
             var segment = Uri.UnescapeDataString(segments[i]);
-            if (Variable().IsMatch(_segments[i]))
-            {
-                if (segment.Length is 0 or > 1024 || segment is "." or ".." || segment.Any(char.IsControl) || segment.IndexOfAny(['/', '\\', '?', '#', '%']) >= 0)
-                    return false;
-            }
-            else if (segment != _segments[i]) return false;
+            if (!MatchValue(Uri.UnescapeDataString(_segments[i]), segment, path: true)) return false;
         }
 
         var query = QueryHelpers.ParseQuery(uri.Query);
@@ -51,18 +55,30 @@ internal sealed partial class GraphResource
             query.TryGetValue(pair.Key, out var value) && value.Count == 1 && MatchValue(pair.Value[0]!, value[0]!));
     }
 
-    private static bool MatchValue(string expected, string actual)
+    private static bool MatchValue(string expected, string actual, bool path = false)
     {
-        var slot = Variable().Match(expected);
-        if (!slot.Success) return expected == actual;
-        var before = expected.AsSpan(0, slot.Index);
-        var after = expected.AsSpan(slot.Index + slot.Length);
-        if (actual.Length <= before.Length + after.Length || !actual.AsSpan().StartsWith(before, StringComparison.Ordinal) ||
-            !actual.AsSpan().EndsWith(after, StringComparison.Ordinal)) return false;
-        var value = actual[before.Length..(actual.Length - after.Length)];
-        if (value.Any(char.IsControl) || value.Contains('{') || value.Contains('}')) return false;
-        // Intentionally allow the catalog's OData search/filter values, but never extra query keys.
-        return slot.Value != "{top}" || int.TryParse(value, System.Globalization.NumberStyles.None, null, out var top) && top > 0;
+        var slots = Variable().Matches(expected);
+        if (slots.Count == 0) return expected == actual;
+        var pattern = new System.Text.StringBuilder("\\A");
+        var end = 0;
+        foreach (Match slot in slots)
+        {
+            pattern.Append(Regex.Escape(expected[end..slot.Index])).Append("([^{}\\x00-\\x1F\\x7F]+?)");
+            end = slot.Index + slot.Length;
+        }
+        pattern.Append(Regex.Escape(expected[end..])).Append("\\z");
+        var match = Regex.Match(actual, pattern.ToString(), RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        if (!match.Success) return false;
+        for (var i = 0; i < slots.Count; i++)
+        {
+            var value = match.Groups[i + 1].Value;
+            var name = slots[i].Value;
+            if (value.Length > 2048) return false;
+            if (path && (value.IndexOfAny(['\\', '?', '#', '%']) >= 0 ||
+                (name == "{folderPath}" ? value.Split('/').Any(part => part is "" or "." or "..") : value.Contains('/') || value is "." or ".."))) return false;
+            if (name is "{top}" or "{maxResults}" && (!int.TryParse(value, System.Globalization.NumberStyles.None, null, out var top) || top <= 0)) return false;
+        }
+        return true;
     }
 
     [GeneratedRegex("\\{[A-Za-z0-9_-]+\\}", RegexOptions.CultureInvariant)]

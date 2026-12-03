@@ -376,7 +376,7 @@ public sealed partial class BridgeTests
 
         internal static async Task<Fixture> StartAsync(bool bridge = true, bool headerAuth = false, bool directV1 = false,
             Dictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null, bool forwardScheme = false,
-            HttpMessageHandler? graphTools = null)
+            HttpMessageHandler? graphTools = null, HttpMessageHandler? sharePointPrompt = null)
         {
             var entra = new FakeEntra();
             var downstream = new FakeGraph();
@@ -418,6 +418,8 @@ public sealed partial class BridgeTests
             builder.Services.AddHttpClient(GraphReads.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => downstream);
             builder.Services.AddHttpClient(Streaik.Mcp.Servers.MicrosoftGraph.MicrosoftGraphTools.HttpClientName)
                 .ConfigurePrimaryHttpMessageHandler(() => graphTools ?? new ToolGraphStub(_ => throw new InvalidOperationException("Unexpected outbound Graph tool call.")));
+            builder.Services.AddHttpClient("StreaikMcpSharePointPrompt")
+                .ConfigurePrimaryHttpMessageHandler(() => sharePointPrompt ?? new ToolGraphStub(_ => throw new InvalidOperationException("Unexpected outbound SharePoint prompt call.")));
             var app = builder.Build();
             if (forwardScheme)
                 app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto });

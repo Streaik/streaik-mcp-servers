@@ -78,7 +78,7 @@ internal static partial class GraphOutlookMail
         public string Category { get; set; } = default!;
     }
 
-    [Description("Move a single Outlook email message to another mail folder in the current user's mailbox. Requires explicit confirmation.")]
+    [Description("Move a single Outlook email message to another mail folder in the current user's mailbox. Offers a confirmation preview when the client supports form elicitation.")]
     [McpServerTool(
         Title = "Move Outlook e-mail to folder",
         Name = "graph_outlook_mail_move_to_folder",
@@ -109,7 +109,7 @@ internal static partial class GraphOutlookMail
                 Preview = FormatMovePreview([message])
             };
 
-            requestContext.Elicit(confirmation, cancellationToken, destination.Id, requireForm: true);
+            requestContext.Elicit(confirmation, cancellationToken, destination.Id);
 
             await requestContext.Server.SendProgressNotificationAsync(
                 requestContext,

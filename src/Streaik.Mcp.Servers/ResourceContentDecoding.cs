@@ -36,7 +36,7 @@ internal sealed class ResourceContentDecoding(IEnumerable<IContentDecoder> decod
         return await request.Services!.GetRequiredService<ResourceContentDecoding>().DecodeAsync(result, ct);
     };
 
-    private async ValueTask<ReadResourceResult> DecodeAsync(ReadResourceResult result, CancellationToken ct)
+    internal async ValueTask<ReadResourceResult> DecodeAsync(ReadResourceResult result, CancellationToken ct)
     {
         ResourceContents[]? contents = null;
         for (var i = 0; i < result.Contents.Count; i++)

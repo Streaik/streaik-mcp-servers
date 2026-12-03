@@ -64,12 +64,12 @@ public sealed partial class BridgeTests
     }
 
     [Fact]
-    public async Task MailMovePreviewsResolvedFolderAndRequiresAnAcceptedForm()
+    public async Task MailMovePreviewsResolvedFolderForClientsThatSupportForms()
     {
         using var graph = new ToolGraphStub(call => (call.Method, call.Uri.AbsolutePath) switch
         {
             ("GET", "/beta/me/mailFolders/archive") => GraphJson(new { id = "folder-1", displayName = "Archive" }),
-            ("GET", "/beta/me/messages/mail-1") => GraphJson(new { id = "mail-1", subject = "Message to review" }),
+            ("GET", "/beta/me/messages/mail-1" or "/beta/me/messages/mail-2") => GraphJson(new { id = "mail-1", subject = "Message to review" }),
             ("POST", "/beta/me/messages/mail-1/move") => GraphJson(new { id = "moved-1" }, HttpStatusCode.Created),
             _ => throw new InvalidOperationException("Unexpected Graph request."),
         });
@@ -77,7 +77,6 @@ public sealed partial class BridgeTests
         var token = await GraphToken(host, Mail);
         const string name = "graph_outlook_mail_move_to_folder";
         var args = new { messageId = "mail-1", destinationFolderId = "archive", destinationFolderDisplayName = "Archive" };
-        Assert.True((await GraphCall(host, Mail, token, name, args)).GetProperty("isError").GetBoolean());
         var parameters = Tool(name, args);
         var capabilities = new { elicitation = new { form = new { } } };
         Task<HttpResponseMessage> CallAsync() => host.McpAsync(Mail, token, "tools/call", name, parameters, capabilities);
@@ -87,11 +86,53 @@ public sealed partial class BridgeTests
         Assert.All(graph.Calls, call => Assert.Equal("GET", call.Method));
         var key = Assert.Single(pending.GetProperty("inputRequests").EnumerateObject()).Name;
         parameters["requestState"] = pending.GetProperty("requestState").GetString()!;
+        foreach (var action in new[] { "decline", "cancel" })
+        {
+            parameters["inputResponses"] = new Dictionary<string, object> { [key] = new { action } };
+            Assert.True((await ReadRpc(await CallAsync())).GetProperty("result").GetProperty("isError").GetBoolean());
+        }
         parameters["inputResponses"] = new Dictionary<string, object> { [key] = new { action = "accept", content = new { } } };
+        parameters["arguments"] = new { messageId = "mail-2", destinationFolderId = "archive", destinationFolderDisplayName = "Archive" };
+        Assert.True((await ReadRpc(await CallAsync())).GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.All(graph.Calls, call => Assert.Equal("GET", call.Method));
+        parameters["arguments"] = args;
         var moved = (await ReadRpc(await CallAsync())).GetProperty("result").GetProperty("structuredContent");
         Assert.Equal("moved-1", moved.GetProperty("messages")[0].GetProperty("movedMessageId").GetString());
         using var body = JsonDocument.Parse(Assert.Single(graph.Calls, call => call.Method == "POST").Body!);
         Assert.Equal("folder-1", body.RootElement.GetProperty("destinationId").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WritesProceedWithoutFormCapability(bool urlOnly)
+    {
+        using var graph = new ToolGraphStub(call => (call.Method, call.Uri.AbsolutePath) switch
+        {
+            ("GET", "/beta/me/mailFolders/archive") => GraphJson(new { id = "folder-1", displayName = "Archive" }),
+            ("GET", "/beta/me/messages/mail-1") => GraphJson(new { id = "mail-1", subject = "Message" }),
+            ("POST", "/beta/me/messages/mail-1/move") => GraphJson(new { id = "moved-1" }, HttpStatusCode.Created),
+            ("DELETE", "/beta/me/events/event-1" or "/beta/me/onenote/pages/page-1") => new(HttpStatusCode.NoContent),
+            _ => throw new InvalidOperationException("Unexpected Graph request."),
+        });
+        await using var host = await Fixture.StartAsync(graphTools: graph);
+        var caps = urlOnly ? new { elicitation = new { url = new { } } } : null;
+        foreach (var (endpoint, name, args) in new (string, string, object)[]
+        {
+            (Mail, "graph_outlook_mail_move_to_folder", new { messageId = "mail-1", destinationFolderId = "archive" }),
+            (Base + "/microsoft-outlook-calendar", "graph_outlook_calendar_delete_event", new { eventId = "event-1" }),
+            (Base + "/microsoft-onenote", "graph_onenote_delete_page", new { pageId = "page-1" }),
+        })
+        {
+            var token = await GraphToken(host, endpoint);
+            var rpc = await ReadRpc(await host.McpAsync(endpoint, token, "tools/call", name, Tool(name, args), caps));
+            var result = rpc.GetProperty("result");
+            Assert.False(result.TryGetProperty("isError", out var error) && error.GetBoolean(), result.GetRawText());
+            Assert.False(result.TryGetProperty("inputRequests", out _), result.GetRawText());
+        }
+        using var moved = JsonDocument.Parse(Assert.Single(graph.Calls, call => call.Method == "POST").Body!);
+        Assert.Equal("folder-1", moved.RootElement.GetProperty("destinationId").GetString());
+        Assert.Equal(2, graph.Calls.Count(call => call.Method == "DELETE"));
     }
 
     [Fact]
@@ -283,7 +324,7 @@ public sealed partial class BridgeTests
         {
             var call = new ToolGraphCall(request.Method.Method, request.RequestUri!, request.Headers.Authorization?.Parameter,
                 request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken), request.Content?.Headers.ContentType?.MediaType);
-            Calls.Add(call);
+            lock (Calls) Calls.Add(call);
             return respond(call);
         }
     }
