@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol;
@@ -18,21 +19,42 @@ public interface ICustomMcpResourceReader
     ValueTask<ReadResourceResult> ReadAsync(Uri uri, string input, string? mimeType, CancellationToken cancellationToken);
 }
 
+/// <summary>Defines the custom server IDs available in the host's root MCP namespace.</summary>
+public sealed class CustomMcpRoutes(IEnumerable<string> reservedIds)
+{
+    private readonly HashSet<string> _reserved = reservedIds.Concat([
+        "custom", "oauth", "v0.1", CustomHosting.ContentEditor[1..], CustomHosting.SecurityEditor[1..],
+    ]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    internal bool IsServerId(string? id) => CustomDefinition.IsId(id) && !_reserved.Contains(id!);
+
+    public bool IsResourcePath(string? path) => path is CustomHosting.ContentEditor or CustomHosting.SecurityEditor ||
+        path is { Length: > 1 } && path[0] == '/' && IsServerId(path[1..]);
+
+    internal static string ServerPath(string id) => "/" + id;
+
+    internal sealed class Constraint : IRouteConstraint
+    {
+        public Constraint() { }
+
+        public bool Match(HttpContext? context, IRouter? route, string routeKey, RouteValueDictionary values, RouteDirection direction) =>
+            context is not null && values.TryGetValue(routeKey, out var value) && value is string id &&
+            context.RequestServices.GetRequiredService<CustomMcpRoutes>().IsServerId(id) &&
+            (direction != RouteDirection.IncomingRequest || context.Request.Path.Value == ServerPath(id));
+    }
+}
+
 public static class CustomHosting
 {
     public const string ContentEditor = "/custom-mcp-editor";
     public const string SecurityEditor = "/custom-mcp-security-editor";
-    private const string ReleasePrefix = "/custom";
-    public const string ReleaseRoute = ReleasePrefix + "/{id}/{version}";
+    private const string ServerRoute = "/{id:streaikCustomMcpId}";
 
-    internal static string ReleasePath(string id, string version) => $"{ReleasePrefix}/{id}/{version}";
-
-    public static bool IsResourcePath(string? path) => path is ContentEditor or SecurityEditor ||
-        (path?.Split('/') is ["", "custom", var id, var version] && CustomDefinition.IsId(id) && CustomDefinition.IsVersion(version));
-
-    public static IServiceCollection AddStreaikCustomMcp(this IServiceCollection services)
+    public static IServiceCollection AddStreaikCustomMcp(this IServiceCollection services, CustomMcpRoutes routes)
     {
         services.AddHttpContextAccessor();
+        services.AddSingleton(routes);
+        services.Configure<RouteOptions>(options => options.SetParameterPolicy<CustomMcpRoutes.Constraint>("streaikCustomMcpId"));
         services.TryAddScoped<CustomEditors>();
         return services;
     }
@@ -42,22 +64,21 @@ public static class CustomHosting
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(authorizationPolicy);
         var origin = baseUri.AbsoluteUri.TrimEnd('/');
-        var release = app.MapStreaikMcpTransport(ReleaseRoute, (context, session, _) =>
+        var serverEndpoint = app.MapStreaikMcpTransport(ServerRoute, (context, session, _) =>
         {
             ConfigureRelease(session, (CustomDefinition)context.Items[typeof(CustomDefinition)]!);
             return Task.CompletedTask;
         }, authorizationPolicy, corsPolicy, CustomDiscovery.ReadAsync);
-        configureAuthentication?.Invoke(release);
-        release.Add(builder =>
+        configureAuthentication?.Invoke(serverEndpoint);
+        serverEndpoint.Add(builder =>
         {
             var next = builder.RequestDelegate!;
             builder.RequestDelegate = async context =>
             {
                 context.Response.Headers.CacheControl = "no-store";
-                if (context.Request.RouteValues["id"] is not string id || !CustomDefinition.IsId(id) ||
-                    context.Request.RouteValues["version"] is not string version || !CustomDefinition.IsVersion(version) ||
+                if (context.Request.RouteValues["id"] is not string id ||
                     CustomUser.From(context.User) is not { } user ||
-                    await context.RequestServices.GetRequiredService<CustomEditors>().ReadReleaseAsync(user, id, version, context.RequestAborted) is not { } definition)
+                    await context.RequestServices.GetRequiredService<CustomEditors>().ReadCurrentAsync(user, id, context.RequestAborted) is not { } definition)
                 {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return;
@@ -139,7 +160,7 @@ public static class CustomHosting
         return new() { Description = prompt.Template.Description, Messages = [new() { Role = Role.User, Content = new TextContentBlock { Text = text } }] };
     }
 
-    private static McpProtocolException NotFound() => new("Resource not found in this MCP version.", McpErrorCode.ResourceNotFound);
+    private static McpProtocolException NotFound() => new("Resource not found in this MCP server.", McpErrorCode.ResourceNotFound);
 }
 
 internal sealed record CustomUser(Guid Tenant, Guid Id, IReadOnlySet<Guid> Groups)

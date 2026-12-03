@@ -10,7 +10,7 @@ internal static class CustomMcpEntra
         var connection = configuration.GetConnectionString("CustomMcp")!;
         var name = configuration["Mcp:Custom:Container"];
         services.AddSingleton<ICustomMcpStore>(new CustomBlobStore(connection, string.IsNullOrWhiteSpace(name) ? CustomBlobStore.DefaultContainer : name));
-        services.AddStreaikCustomMcp();
+        services.AddStreaikCustomMcp(EntraProfiles.CustomRoutes);
         services.AddCustomWebResources<CustomEntraAccess>();
     }
 
@@ -19,8 +19,9 @@ internal static class CustomMcpEntra
         app.MapStreaikCustomMcp(McpOAuth.Policy, new Uri(settings.BaseUrl), endpoint => endpoint.WithMetadata(
             (Func<HttpContext, McpResource?>)(context => settings.CustomResource(context.Request.Path.Value ?? ""))), "StreaikMcp");
 
-        app.MapGet(EntraProfiles.ResourceMetadata + settings.Prefix + "/{**customResourcePath}", (string? customResourcePath) =>
-            settings.CustomResource("/" + customResourcePath) is { } resource ? Results.Json(new
+        app.MapGet(EntraProfiles.ResourceMetadata + settings.Prefix + "/{id}", (string id, HttpContext context) =>
+            context.Request.Path.Value == EntraProfiles.ResourceMetadata + settings.Prefix + "/" + id &&
+            settings.CustomResource("/" + id) is { } resource ? Results.Json(new
             {
                 resource = resource.Url, authorization_servers = new[] { settings.Issuer(resource.Profile) },
                 scopes_supported = new[] { resource.Profile.Scope }, bearer_methods_supported = new[] { "header" },

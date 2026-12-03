@@ -13,14 +13,15 @@ internal static class CustomDiscovery
     internal static async IAsyncEnumerable<(string Path, JsonElement Server)> ReadAsync(HttpContext context)
     {
         var store = context.RequestServices.GetRequiredService<ICustomMcpStore>();
+        var routes = context.RequestServices.GetRequiredService<CustomMcpRoutes>();
         var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(CustomDiscovery));
         var ct = context.RequestAborted;
         await foreach (var id in store.ListAsync(ct))
         {
-            if (!CustomDefinition.IsId(id)) continue;
+            if (!routes.IsServerId(id)) continue;
             var info = await ReadCurrentAsync(store, logger, id, ct);
             if (info is not null)
-                yield return (CustomHosting.ReleasePath(id, info.Version), ServerDocument(id, info));
+                yield return (CustomMcpRoutes.ServerPath(id), ServerDocument(id, info));
         }
     }
 
@@ -29,12 +30,11 @@ internal static class CustomDiscovery
         try
         {
             // Listing is public; the manifest's owner/group/tenant ACL still controls connections.
-            if (await store.GetAsync(id, ct) is not { Manifest: { Hidden: false, Current: { } version, Releases: { } releases } } ||
-                !CustomDefinition.IsVersion(version) || !releases.TryGetValue(version, out var hash) || !CustomDefinition.IsHash(hash))
+            if (await store.GetAsync(id, ct) is not { Manifest: { Hidden: false } manifest } || manifest.GetCurrentRelease() is not { } release)
                 return null;
 
-            var definition = await store.ReadAsync(id, hash, ct);
-            definition?.Validate(id, version);
+            var definition = await store.ReadAsync(id, release.Hash, ct);
+            definition?.Validate(id, release.Version);
             return definition?.ServerInfo;
         }
         catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException)

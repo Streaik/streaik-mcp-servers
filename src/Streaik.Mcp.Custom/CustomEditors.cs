@@ -9,14 +9,14 @@ using ModelContextProtocol.Server;
 
 namespace Streaik.Mcp.Custom;
 
-internal sealed class CustomEditors(ICustomMcpStore store)
+internal sealed class CustomEditors(ICustomMcpStore store, CustomMcpRoutes routes)
 {
-    internal async Task<CustomDefinition?> ReadReleaseAsync(CustomUser user, string id, string version, CancellationToken ct)
+    internal async Task<CustomDefinition?> ReadCurrentAsync(CustomUser user, string id, CancellationToken ct)
     {
         if (await store.GetAsync(id, ct) is not { } entry || !entry.Manifest.CanRead(user.Tenant, user.Id, user.Groups) ||
-            !entry.Manifest.Releases.TryGetValue(version, out var hash)) return null;
-        var definition = await store.ReadAsync(id, hash, ct);
-        definition?.Validate(id, version);
+            entry.Manifest.GetCurrentRelease() is not { } release) return null;
+        var definition = await store.ReadAsync(id, release.Hash, ct);
+        definition?.Validate(id, release.Version);
         return definition;
     }
 
@@ -26,10 +26,11 @@ internal sealed class CustomEditors(ICustomMcpStore store)
         await foreach (var id in store.ListAsync(ct))
         {
             if (await store.GetAsync(id, ct) is not { } entry) continue;
+            var url = routes.IsServerId(id) && entry.Manifest.GetCurrentRelease() is not null ? origin + CustomMcpRoutes.ServerPath(id) : null;
             if (ownedOnly ? !entry.Manifest.IsOwner(user.Tenant, user.Id) :
-                entry.Manifest.Hidden || !entry.Manifest.CanRead(user.Tenant, user.Id, user.Groups) || entry.Manifest.Current is null) continue;
-            results.Add(new { id, current = entry.Manifest.Current, draft = ownedOnly ? entry.Manifest.Draft?.Version : null,
-                releases = entry.Manifest.Releases.Keys.Order(StringComparer.Ordinal).Select(version => new { version, url = origin + CustomHosting.ReleasePath(id, version) }).ToArray() });
+                entry.Manifest.Hidden || !entry.Manifest.CanRead(user.Tenant, user.Id, user.Groups) || url is null) continue;
+            results.Add(new { id, url, current = entry.Manifest.Current, draft = ownedOnly ? entry.Manifest.Draft?.Version : null,
+                releases = entry.Manifest.Releases.Keys.Order(StringComparer.Ordinal).Select(version => new { version }).ToArray() });
         }
         return results;
     }
@@ -37,6 +38,7 @@ internal sealed class CustomEditors(ICustomMcpStore store)
     internal async Task<object> CreateAsync(CustomUser user, string id, string? title, CancellationToken ct)
     {
         if (!CustomDefinition.IsId(id)) throw new ArgumentException("Use a lowercase URL-safe name up to 80 characters.");
+        RequireAvailableId(id);
         if (await store.GetAsync(id, ct) is not null) throw new CustomMcpConflict();
         var version = CustomDefinition.InitialVersion;
         var hash = await store.PutDefinitionAsync(id, version, new(new() { Name = id, Title = title, Version = version }, null, [], [], []), ct);
@@ -77,11 +79,12 @@ internal sealed class CustomEditors(ICustomMcpStore store)
     internal async Task<object> PublishAsync(CustomUser user, string id, string etag, string origin, CancellationToken ct)
     {
         var (manifest, current) = await OwnedAsync(user, id, ct, etag);
+        RequireAvailableId(id);
         var draft = manifest.Draft ?? throw new ArgumentException("There is no draft to publish.");
         var releases = new Dictionary<string, string>(manifest.Releases, StringComparer.Ordinal);
         if (!releases.TryAdd(draft.Version, draft.Hash)) throw new ArgumentException("That version is already published.");
         await store.SaveAsync(id, manifest with { Current = draft.Version, Draft = null, Releases = releases }, current, ct);
-        return new { id, version = draft.Version, url = origin + CustomHosting.ReleasePath(id, draft.Version) };
+        return new { id, version = draft.Version, url = origin + CustomMcpRoutes.ServerPath(id) };
     }
 
     internal async Task<object> GetAccessAsync(CustomUser user, string id, CancellationToken ct)
@@ -111,6 +114,11 @@ internal sealed class CustomEditors(ICustomMcpStore store)
 
     private async Task<CustomDefinition> DefinitionAsync(string id, string hash, CancellationToken ct) =>
         await store.ReadAsync(id, hash, ct) ?? throw new InvalidDataException("Referenced custom MCP definition is missing.");
+
+    private void RequireAvailableId(string id)
+    {
+        if (!routes.IsServerId(id)) throw new ArgumentException("This MCP name is reserved by the host. Choose another name.");
+    }
 }
 
 internal static class CustomEditorTools
@@ -142,7 +150,7 @@ internal static class CustomEditorTools
 
     private static class Content
     {
-        [McpServerTool(Name = "list_custom_mcps", ReadOnly = true, OpenWorld = false), Description("Discover custom MCPs you can use, with pinned URLs. Use ownedOnly to list your drafts and hidden servers.")]
+        [McpServerTool(Name = "list_custom_mcps", ReadOnly = true, OpenWorld = false), Description("Discover custom MCPs you can use, with stable URLs and release history. Use ownedOnly to list your drafts and hidden servers.")]
         public static Task<CallToolResult> List(IServiceProvider services, CancellationToken ct, bool ownedOnly = false) =>
             Run(services, (editor, user) => editor.ListAsync(user, Origin(services), ownedOnly, ct));
 
@@ -162,7 +170,7 @@ internal static class CustomEditorTools
         public static Task<CallToolResult> Fork(IServiceProvider services, string id, string fromVersion, string version, string etag, CancellationToken ct) =>
             Run(services, (editor, user) => editor.ForkAsync(user, id, fromVersion, version, etag, ct));
 
-        [McpServerTool(Name = "publish_custom_mcp_version", Destructive = true, OpenWorld = false), Description("Freeze the current draft under a permanent version URL.")]
+        [McpServerTool(Name = "publish_custom_mcp_version", Destructive = true, OpenWorld = false), Description("Freeze the current draft as a release and serve it at the server's stable URL.")]
         public static Task<CallToolResult> Publish(IServiceProvider services, string id, string etag, CancellationToken ct) =>
             Run(services, (editor, user) => editor.PublishAsync(user, id, etag, Origin(services), ct));
     }

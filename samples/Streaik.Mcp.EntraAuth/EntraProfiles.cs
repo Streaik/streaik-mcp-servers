@@ -20,6 +20,7 @@ internal sealed class EntraProfiles
 {
     internal const string ResourceMetadata = "/.well-known/oauth-protected-resource";
     internal const string IssuerMetadata = "/.well-known/oauth-authorization-server";
+    internal static CustomMcpRoutes CustomRoutes { get; } = new(McpCatalog.Servers.Keys.Concat(McpHosting.ServerIds));
     internal string BaseUrl { get; }
     internal string Origin { get; }
     internal string Prefix { get; }
@@ -105,7 +106,7 @@ internal sealed class EntraProfiles
         { CustomEnabled = !string.IsNullOrWhiteSpace(configuration.GetConnectionString("CustomMcp")) };
     }
 
-    internal McpResource? CustomResource(string path) => CustomEnabled && CustomHosting.IsResourcePath(path)
+    internal McpResource? CustomResource(string path) => CustomEnabled && CustomRoutes.IsResourcePath(path)
         ? new(Profiles["default"], BaseUrl + path, Origin + ResourceMetadata + Prefix + path, null, Custom: true) : null;
 
     internal string Issuer(EntraProfile profile) => BaseUrl + profile.Route;

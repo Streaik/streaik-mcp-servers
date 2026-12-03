@@ -44,6 +44,9 @@ public sealed record CustomDefinition(Implementation ServerInfo, string? Instruc
 public sealed record CustomManifest(Guid TenantId, Guid[] Owners, Guid[] Groups, bool TenantVisible, bool Hidden,
     CustomRevision? Draft, string? Current, Dictionary<string, string> Releases)
 {
+    internal CustomRevision? GetCurrentRelease() => Current is { } version && CustomDefinition.IsVersion(version) &&
+        Releases is not null && Releases.TryGetValue(version, out var hash) && CustomDefinition.IsHash(hash) ? new(version, hash) : null;
+
     internal bool IsOwner(Guid tenant, Guid user) => tenant != Guid.Empty && user != Guid.Empty && TenantId == tenant && Owners.Contains(user);
     internal bool CanRead(Guid tenant, Guid user, IReadOnlySet<Guid> groups) => tenant != Guid.Empty && user != Guid.Empty && TenantId == tenant &&
         (TenantVisible || Owners.Contains(user) || Groups.Any(groups.Contains));

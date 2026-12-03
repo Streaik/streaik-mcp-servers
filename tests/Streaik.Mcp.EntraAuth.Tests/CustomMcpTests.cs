@@ -17,7 +17,7 @@ public sealed partial class BridgeTests
         const string authority = "tools.example.test";
         const string origin = "https://" + authority + "/team/mcp";
         const string marker = "net.streaik/entra-protected-remotes";
-        const string ownerOnly = "openai-images";
+        const string ownerOnly = "sales-images";
         const string iconUrl = "https://assets.example.test/custom.png";
         const string privateInstructions = "Not catalog metadata.";
         var store = new MemoryCustomStore();
@@ -33,13 +33,16 @@ public sealed partial class BridgeTests
         await store.SaveAsync("hidden-release", new(tenant, [owner], [], true, true, null, "1.0.0", new() { ["1.0.0"] = hiddenHash }), null, default);
         var draftHash = await Put("draft-only", "1.0.0");
         await store.SaveAsync("draft-only", new(tenant, [owner], [], true, false, new("1.0.0", draftHash), null, []), null, default);
+        // A preexisting custom publication must not replace a built-in that shares its ID.
+        var collision = await Put("modelcontext-utils", "1.0.0");
+        await store.SaveAsync("modelcontext-utils", new(tenant, [owner], [], true, false, null, "1.0.0", new() { ["1.0.0"] = collision }), null, default);
 
         await using var host = await Fixture.StartAsync(forwardScheme: true, customStore: store,
             overrides: new() { ["ConnectionStrings:CustomMcp"] = "UseDevelopmentStorage=true" });
         var initial = await ReadCatalog();
-        var path = $"/custom/{ownerOnly}/1.0.0";
+        var path = $"/{ownerOnly}";
         var server = initial[origin + path];
-        Assert.Equal("test.example.tools/custom.openai-images", server.GetProperty("name").GetString());
+        Assert.Equal("test.example.tools/custom.sales-images", server.GetProperty("name").GetString());
         Assert.Equal("Custom images", server.GetProperty("title").GetString());
         Assert.Equal("Custom MCP server.", server.GetProperty("description").GetString());
         Assert.Equal("1.0.0", server.GetProperty("version").GetString());
@@ -51,7 +54,8 @@ public sealed partial class BridgeTests
         Assert.Equal(origin + path, Assert.Single(server.GetProperty("_meta").GetProperty(marker).EnumerateArray()).GetString());
         Assert.False(initial[origin + "/modelcontext-utils"].GetProperty("remotes")[0].TryGetProperty("headers", out _));
         Assert.False(initial[origin + "/modelcontext-utils"].TryGetProperty("_meta", out _));
-        Assert.Equal(new[] { origin + "/custom/group-only/1.0.0", origin + path }, CustomUrls(initial));
+        Assert.Equal(new[] { origin + "/group-only", origin + path }, CustomUrls(initial));
+        Assert.Equal(HttpStatusCode.NotFound, (await host.Client.GetAsync("/.well-known/oauth-protected-resource/team/mcp/modelcontext-utils")).StatusCode);
 
         using var anonymous = await host.McpAsync(Base + path, method: "server/discover");
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
@@ -66,8 +70,9 @@ public sealed partial class BridgeTests
             Current = "1.1.0", Draft = null, Releases = new(manifest.Releases) { ["1.1.0"] = next },
         }, etag, default);
         var updated = await ReadCatalog();
-        Assert.Equal(new[] { origin + "/custom/group-only/1.0.0", origin + $"/custom/{ownerOnly}/1.1.0" }, CustomUrls(updated));
-        Assert.Equal(new string('x', 99) + "😀", updated[origin + $"/custom/{ownerOnly}/1.1.0"].GetProperty("description").GetString());
+        Assert.Equal(new[] { origin + "/group-only", origin + path }, CustomUrls(updated));
+        Assert.Equal("1.1.0", updated[origin + path].GetProperty("version").GetString());
+        Assert.Equal(new string('x', 99) + "😀", updated[origin + path].GetProperty("description").GetString());
 
         Task<string> Put(string id, string version) => store.PutDefinitionAsync(id, version, new(new()
         {
@@ -97,11 +102,12 @@ public sealed partial class BridgeTests
         }
 
         static IEnumerable<string> CustomUrls(Dictionary<string, JsonElement> servers) =>
-            servers.Keys.Where(url => url.StartsWith(origin + "/custom/", StringComparison.Ordinal));
+            servers.Where(pair => pair.Value.GetProperty("name").GetString()!.StartsWith("test.example.tools/custom.", StringComparison.Ordinal))
+                .Select(pair => pair.Key);
     }
 
     [Fact]
-    public async Task CustomEditorsPublishFrozenVersionsAndProtectedReadsUseTheExactDynamicsAudience()
+    public async Task CustomEditorsPublishFrozenVersionsAtOneStableUrlAndReadsUseTheExactDynamicsAudience()
     {
         const string dynamics = "https://contoso.crm4.dynamics.com/api/data/v9.2/accounts";
         var store = new MemoryCustomStore();
@@ -119,8 +125,9 @@ public sealed partial class BridgeTests
         var editor = Base + CustomHosting.ContentEditor;
         var security = Base + CustomHosting.SecurityEditor;
         const string name = "sales.example";
-        var release = Base + $"/custom/{name}/1.0.0";
-        var latest = Base + $"/custom/{name}/1.1.0";
+        var release = Base + $"/{name}";
+        var legacy = Base + $"/custom/{name}/1.0.0";
+        const string metadataPath = "/.well-known/oauth-protected-resource/team/mcp";
         var identity = host.Jwt(DefaultApp, Spa);
         async Task<string> Token(string endpoint, string jwt) => await ReadWrapped(await host.TokenAsync("default", Exchange(jwt, endpoint)));
         var editorialToken = await Token(editor, identity);
@@ -128,10 +135,21 @@ public sealed partial class BridgeTests
         var releaseToken = await Token(release, identity);
         using var unauthenticated = await host.McpAsync(release, method: "server/discover");
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
-        Assert.Contains("/team/mcp/custom/sales.example/1.0.0", unauthenticated.Headers.WwwAuthenticate.ToString());
-        var metadata = await host.Client.GetStringAsync("/.well-known/oauth-protected-resource/team/mcp/custom/sales.example/1.0.0");
-        Assert.Contains("access_as_user", metadata);
-        Assert.DoesNotContain("dynamics.com", metadata);
+        Assert.Equal($"Bearer resource_metadata=\"https://tools.example.test{metadataPath}/{name}\"", unauthenticated.Headers.WwwAuthenticate.ToString());
+        var metadata = await host.Client.GetFromJsonAsync<JsonElement>($"{metadataPath}/{name}");
+        Assert.Equal(release, metadata.GetProperty("resource").GetString());
+        Assert.Equal(Base + "/oauth/default", metadata.GetProperty("authorization_servers")[0].GetString());
+        Assert.Contains("access_as_user", metadata.GetProperty("scopes_supported")[0].GetString());
+        Assert.DoesNotContain("dynamics.com", metadata.GetRawText());
+        using var rejectedExchange = await host.TokenAsync("default", Exchange(identity, legacy));
+        Assert.Equal(HttpStatusCode.BadRequest, rejectedExchange.StatusCode);
+        Assert.Equal("invalid_target", (await rejectedExchange.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await host.Client.GetAsync(metadataPath + $"/custom/{name}/1.0.0")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await host.McpAsync(legacy, releaseToken, "server/discover")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await host.McpAsync(release + "/", releaseToken, "server/discover")).StatusCode);
+
+        foreach (var reserved in new[] { "modelcontext-utils", "openai-images", "oauth", "v0.1", "custom", "custom-mcp-editor" })
+            Assert.True((await RpcTool(editor, editorialToken, "create_custom_mcp", new { id = reserved })).GetProperty("isError").GetBoolean());
         var created = await Tool(editor, editorialToken, "create_custom_mcp", new { id = name, title = "Sales" });
         Assert.Equal("1.0.0", created.GetProperty("version").GetString());
         using var draftUnavailable = await host.McpAsync(release, releaseToken, "server/discover");
@@ -148,9 +166,10 @@ public sealed partial class BridgeTests
         var publish = await Tool(editor, editorialToken, "publish_custom_mcp_version", new { id = name, etag = ETag(saved) });
         Assert.Equal(release, publish.GetProperty("url").GetString());
         var discovered = (await ReadRpc(await host.McpAsync(release, releaseToken, "server/discover"))).GetProperty("result");
+        Assert.Equal("1.0.0", Version(discovered));
         Assert.DoesNotContain("\"tools\"", discovered.GetProperty("capabilities").GetRawText());
         Assert.DoesNotContain("owners", discovered.GetRawText());
-        using var wrongResource = await host.McpAsync(latest, releaseToken, "server/discover");
+        using var wrongResource = await host.McpAsync(Base + "/other-sales", releaseToken, "server/discover");
         Assert.Equal(HttpStatusCode.Unauthorized, wrongResource.StatusCode);
 
         var read = await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", dynamics, new() { ["uri"] = dynamics }));
@@ -168,7 +187,10 @@ public sealed partial class BridgeTests
 
         var publishedState = await Tool(editor, editorialToken, "get_custom_mcp_draft", new { id = name });
         var forked = await Tool(editor, editorialToken, "fork_custom_mcp_version", new { id = name, fromVersion = "1.0.0", version = "1.1.0", etag = ETag(publishedState) });
-        await Tool(editor, editorialToken, "publish_custom_mcp_version", new { id = name, etag = ETag(forked) });
+        Assert.Equal("1.0.0", await CurrentVersion());
+        var second = await Tool(editor, editorialToken, "publish_custom_mcp_version", new { id = name, etag = ETag(forked) });
+        Assert.Equal(release, second.GetProperty("url").GetString());
+        Assert.Equal("1.1.0", await CurrentVersion());
         var manifest = (await store.GetAsync(name, default))!.Value.Manifest;
         Assert.Equal("1.1.0", manifest.Current);
         Assert.Equal("1.0.0", (await store.ReadAsync(name, manifest.Releases["1.0.0"], default))!.ServerInfo.Version);
@@ -183,13 +205,21 @@ public sealed partial class BridgeTests
         await Tool(security, securityToken, "set_custom_mcp_access", new { id = name, etag = ETag(access), owners = new[] { User }, groups = new[] { group }, tenantVisible = false, hidden = false });
         Assert.True((await ReadRpc(await host.McpAsync(release, memberToken, "server/discover"))).TryGetProperty("result", out _));
         var visible = await Tool(editor, memberEditorToken, "list_custom_mcps", new { });
-        Assert.Contains(release, visible.GetRawText());
+        var listed = Assert.Single(visible.EnumerateArray());
+        Assert.Equal(release, listed.GetProperty("url").GetString());
+        Assert.Equal("1.1.0", listed.GetProperty("current").GetString());
+        var history = listed.GetProperty("releases").EnumerateArray().ToArray();
+        Assert.Equal(new[] { "1.0.0", "1.1.0" }, history.Select(item => item.GetProperty("version").GetString()));
+        Assert.All(history, item => Assert.False(item.TryGetProperty("url", out _)));
         Assert.DoesNotContain("owners", visible.GetRawText());
         Assert.True((await RpcTool(editor, memberEditorToken, "get_custom_mcp_draft", new { id = name })).GetProperty("isError").GetBoolean());
         access = await Tool(security, securityToken, "get_custom_mcp_access", new { id = name });
         await Tool(security, securityToken, "set_custom_mcp_access", new { id = name, etag = ETag(access), owners = new[] { User }, groups = Array.Empty<Guid>(), tenantVisible = false, hidden = false });
         Assert.Equal(HttpStatusCode.NotFound, (await host.McpAsync(release, memberToken, "server/discover")).StatusCode);
 
+        async Task<string?> CurrentVersion() => Version((await ReadRpc(await host.McpAsync(release, releaseToken, "server/discover"))).GetProperty("result"));
+        static string? Version(JsonElement result) => result.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo")
+            .GetProperty("version").GetString();
         async Task<JsonElement> RpcTool(string endpoint, string token, string tool, object arguments) =>
             (await ReadRpc(await host.McpAsync(endpoint, token, "tools/call", tool, new() { ["name"] = tool, ["arguments"] = arguments }))).GetProperty("result");
         async Task<JsonElement> Tool(string endpoint, string token, string tool, object arguments)
