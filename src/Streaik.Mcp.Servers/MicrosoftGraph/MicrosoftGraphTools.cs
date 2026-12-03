@@ -44,11 +44,15 @@ public static class MicrosoftGraphTools
         ["microsoft-security"] = [typeof(GraphAudit)],
         ["microsoft-licensing"] = [typeof(GraphLicensing)],
         ["microsoft-my-authentication-methods"] = [typeof(GraphAuthenticationMethodsMe)],
+        ["microsoft-outlook-automatic-replies"] = [typeof(GraphOutlookAutomaticReplies)],
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
+        ["microsoft-outlook-calendar-groups"] = [typeof(GraphOutlookCalendarGroups)],
         ["microsoft-outlook-calendar-permissions"] = [typeof(GraphOutlookCalendarPermissions)],
         ["microsoft-outlook-categories"] = [typeof(GraphOutlookMasterCategories)],
         ["microsoft-onedrive-sharing"] = [typeof(GraphOneDriveSharing)],
         ["microsoft-planner"] = [typeof(GraphPlanner)],
+        ["microsoft-profile-card"] = [typeof(GraphProfileCardProperties)],
+        ["microsoft-todo"] = [typeof(GraphToDo)],
         ["microsoft-workbooks"] = [typeof(GraphWorkbooks)],
         ["microsoft-onenote"] = [typeof(GraphOneNote), typeof(GraphOneNoteCrud)],
         ["microsoft-onedrive"] = [typeof(GraphOneDrive)],
@@ -105,7 +109,14 @@ public static class MicrosoftGraphTools
             (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal)) ||
             path == "/beta/security/auditLog/queries" && method == HttpMethod.Post ||
             AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path) ||
-            AllowedPlannerWrite(method, path) || AllowedDeviceWrite(method, path);
+            AllowedPlannerWrite(method, path) || AllowedDeviceWrite(method, path) || AllowedProfileCardWrite(method, path);
+
+        private static bool AllowedProfileCardWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "admin", "people", "profileCardProperties"]) => true,
+            ("PATCH" or "DELETE", ["", "beta", "admin", "people", "profileCardProperties", { Length: > 0 }]) => true,
+            _ => false,
+        };
 
         private static bool AllowedDeviceWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
         {
