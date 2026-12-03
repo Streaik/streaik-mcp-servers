@@ -9,6 +9,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <EmbeddedResource Include="../../../streaik-mcp-catalog/servers/*.json" LogicalName="Streaik.Mcp.Catalog.%(Filename)%(Extension)" />
     <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
+    <PackageReference Include="CsvHelper" Version="33.1.0" />
     <PackageReference Include="MimeKit" Version="5.0.0" />
     <PackageReference Include="Microsoft.Graph.Beta" Version="6.12.0-preview" />
     <ProjectReference Include="../Streaik.Mcp.Hosting/Streaik.Mcp.Hosting.csproj" />

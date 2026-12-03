@@ -148,6 +148,9 @@ public sealed partial class BridgeTests
     [InlineData("microsoft-lists", "https://graph.microsoft.com/beta/sites/site-1/lists/list-1/columns?$select=id,name,displayName,description,required,readOnly,type")]
     [InlineData("microsoft-list-items", "https://graph.microsoft.com/beta/sites/site-1/lists/list-1/items/7?$expand=fields($select=Title,ID,Created,Modified,Author,Editor)&$select=id,createdDateTime,lastModifiedDateTime")]
     [InlineData("microsoft-groups", "https://graph.microsoft.com/beta/groups/group-1/transitiveMembers?$top=100&$select=id,displayName,userPrincipalName,mail")]
+    [InlineData("microsoft-planner", "https://graph.microsoft.com/beta/me/planner/tasks?$filter=dueDateTime%20lt%202026-12-06T00%3A00%3A00Z&$select=title,dueDateTime,planId")]
+    [InlineData("microsoft-outlook-categories", "https://graph.microsoft.com/v1.0/me/outlook/masterCategories/category-1?$select=id,displayName,color")]
+    [InlineData("microsoft-workbooks", "https://graph.microsoft.com/beta/me/drive/items/item-1/workbook/worksheets/Project%20Sheet/range(address='A1%3AB5')/format")]
     public async Task CatalogCapabilitiesReadThroughResourceBoundDelegation(string id, string uri)
     {
         await using var host = await Fixture.StartAsync();

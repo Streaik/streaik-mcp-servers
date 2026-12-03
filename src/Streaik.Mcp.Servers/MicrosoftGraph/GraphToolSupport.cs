@@ -184,6 +184,8 @@ internal static class GraphToolSupport
             return new ElicitRequestParams.BooleanSchema { Title = field.Name, Description = description, Default = (bool?)value };
         if (type == typeof(int))
             return new ElicitRequestParams.NumberSchema { Title = field.Name, Description = description, Default = (int?)value };
+        if (type == typeof(double))
+            return new ElicitRequestParams.NumberSchema { Title = field.Name, Description = description, Default = (double?)value };
         return new ElicitRequestParams.StringSchema
         {
             Title = field.Name, Description = description,

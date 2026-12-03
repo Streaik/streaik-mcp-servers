@@ -315,7 +315,7 @@ public sealed partial class BridgeTests
 
     private static HttpResponseMessage GraphJson(object body, HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = JsonContent.Create(body) };
 
-    private sealed record ToolGraphCall(string Method, Uri Uri, string? Bearer, string? Body, string? ContentType);
+    private sealed record ToolGraphCall(string Method, Uri Uri, string? Bearer, string? Body, string? ContentType, string? IfMatch);
 
     private sealed class ToolGraphStub(Func<ToolGraphCall, HttpResponseMessage> respond) : HttpMessageHandler
     {
@@ -323,7 +323,8 @@ public sealed partial class BridgeTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var call = new ToolGraphCall(request.Method.Method, request.RequestUri!, request.Headers.Authorization?.Parameter,
-                request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken), request.Content?.Headers.ContentType?.MediaType);
+                request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken), request.Content?.Headers.ContentType?.MediaType,
+                request.Headers.TryGetValues("If-Match", out var values) ? string.Join(",", values) : null);
             lock (Calls) Calls.Add(call);
             return respond(call);
         }

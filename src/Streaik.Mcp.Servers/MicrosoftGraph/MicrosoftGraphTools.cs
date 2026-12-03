@@ -38,6 +38,9 @@ public static class MicrosoftGraphTools
         ["microsoft-outlook-delegated-mail"] = [typeof(GraphOutlookDelegatedMail)],
         ["microsoft-security"] = [typeof(GraphAudit)],
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
+        ["microsoft-outlook-categories"] = [typeof(GraphOutlookMasterCategories)],
+        ["microsoft-planner"] = [typeof(GraphPlanner)],
+        ["microsoft-workbooks"] = [typeof(GraphWorkbooks)],
         ["microsoft-onenote"] = [typeof(GraphOneNote), typeof(GraphOneNoteCrud)],
         ["microsoft-onedrive"] = [typeof(GraphOneDrive)],
         ["microsoft-users"] = [typeof(GraphUsers)],
@@ -88,7 +91,16 @@ public static class MicrosoftGraphTools
             path.StartsWith("/beta/sites/", StringComparison.Ordinal) || method == HttpMethod.Get &&
             (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal)) ||
             path == "/beta/security/auditLog/queries" && method == HttpMethod.Post ||
-            AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path);
+            AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path) ||
+            AllowedPlannerWrite(method, path);
+
+        private static bool AllowedPlannerWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "planner", "plans" or "buckets" or "tasks"]) => true,
+            ("PATCH" or "DELETE", ["", "beta", "planner", "buckets" or "tasks", { Length: > 0 }]) => true,
+            ("PATCH", ["", "beta", "planner", "tasks", { Length: > 0 }, "details"]) => true,
+            _ => false,
+        };
 
         private static bool AllowedDelegatedMailWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
         {
