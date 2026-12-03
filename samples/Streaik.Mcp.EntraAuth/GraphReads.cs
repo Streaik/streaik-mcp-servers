@@ -26,7 +26,8 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
     }
 
     // The caller must match its validated URI against the current resource-bound server's catalog.
-    internal async Task<ResourceContents> ReadAsync(Uri uri, string input, string? mimeType, CancellationToken ct)
+    internal async Task<ResourceContents> ReadAsync(Uri uri, string input, string? mimeType, CancellationToken ct,
+        bool allowReportDownload = false)
     {
         string token;
         try { token = await obo.GetAccessTokenAsync(Target, ct); }
@@ -41,6 +42,8 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
             if (uri.AbsolutePath is "/beta/groups" or "/beta/users" && QueryHelpers.ParseQuery(uri.Query).ContainsKey("$search"))
                 request.Headers.TryAddWithoutValidation("ConsistencyLevel", "eventual");
             using var response = await client.SendAsync(request, ct);
+            if (allowReportDownload && response.StatusCode is HttpStatusCode.Found or HttpStatusCode.TemporaryRedirect)
+                return await DownloadReportAsync(client, response.Headers.Location, input, ct);
             if (!response.IsSuccessStatusCode)
             {
                 var message = await GraphErrors.DescribeReadFailureAsync(response, token, ct);
@@ -49,6 +52,7 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
             }
             if (mimeType == "application/octet-stream")
                 return BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, mimeType);
+            if (allowReportDownload && response.Content.Headers.ContentType?.MediaType == "text/csv") mimeType = "text/csv";
             return new TextResourceContents { Uri = input, MimeType = mimeType, Text = await response.Content.ReadAsStringAsync(ct) };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -57,6 +61,24 @@ internal sealed class GraphReads(IHttpClientFactory clients, IMcpOnBehalfOf obo)
         { throw Failure($"Microsoft Graph could not read this resource ({error.HttpRequestError})."); }
         catch (FormatException)
         { throw Failure("Microsoft Graph returned an invalid resource response."); }
+    }
+
+    private static async Task<TextResourceContents> DownloadReportAsync(HttpClient client, Uri? location, string input, CancellationToken ct)
+    {
+        // The Reports API returns a short-lived, preauthenticated CSV link. Never forward the Graph bearer token.
+        if (location is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0, Fragment.Length: 0 } ||
+            location.IdnHost != "reports.office.com" || !location.AbsolutePath.StartsWith("/data/download/", StringComparison.Ordinal))
+            throw Failure("Microsoft Graph returned an unsupported report download URL.");
+        using var request = new HttpRequestMessage(HttpMethod.Get, location);
+        using var response = await client.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+            throw Failure($"The Microsoft report download failed (HTTP {(int)response.StatusCode}).");
+        return new TextResourceContents
+        {
+            Uri = input,
+            MimeType = response.Content.Headers.ContentType?.MediaType == "application/json" ? "application/json" : "text/csv",
+            Text = await response.Content.ReadAsStringAsync(ct),
+        };
     }
 
     private static McpProtocolException Failure(string message) => new(message, McpErrorCode.InternalError);

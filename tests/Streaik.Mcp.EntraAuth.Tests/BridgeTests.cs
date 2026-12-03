@@ -150,6 +150,9 @@ public sealed partial class BridgeTests
     [InlineData("microsoft-groups", "https://graph.microsoft.com/beta/groups/group-1/transitiveMembers?$top=100&$select=id,displayName,userPrincipalName,mail")]
     [InlineData("microsoft-planner", "https://graph.microsoft.com/beta/me/planner/tasks?$filter=dueDateTime%20lt%202026-12-06T00%3A00%3A00Z&$select=title,dueDateTime,planId")]
     [InlineData("microsoft-outlook-categories", "https://graph.microsoft.com/v1.0/me/outlook/masterCategories/category-1?$select=id,displayName,color")]
+    [InlineData("microsoft-outlook-settings", "https://graph.microsoft.com/beta/me/mailFolders/inbox/messageRules/rule-1?$select=id,displayName,sequence,isEnabled,conditions,actions")]
+    [InlineData("microsoft-reports", "https://graph.microsoft.com/beta/reports/getOffice365ActiveUserCounts(period='D30')")]
+    [InlineData("microsoft-device-management", "https://graph.microsoft.com/beta/users/ada%40example.test/managedDevices?$top=100&$select=id,deviceName,operatingSystem,osVersion,serialNumber,model,managementAgent,complianceState,lastSyncDateTime")]
     [InlineData("microsoft-workbooks", "https://graph.microsoft.com/beta/me/drive/items/item-1/workbook/worksheets/Project%20Sheet/range(address='A1%3AB5')/format")]
     [InlineData("microsoft-sites", "https://graph.microsoft.com/beta/sites/contoso.sharepoint.com:/sites/project:/lists?$select=id,displayName,name,webUrl,list")]
     [InlineData("microsoft-sharepoint-pages", "https://graph.microsoft.com/beta/sites/site-1/pages/page-1/microsoft.graph.sitePage?$expand=canvasLayout,webParts")]
@@ -173,7 +176,7 @@ public sealed partial class BridgeTests
         var capabilities = discovered.GetProperty("capabilities");
         Assert.True(capabilities.TryGetProperty("resources", out _));
         Assert.Equal(definition.GetProperty("prompts").GetArrayLength() > 0, capabilities.TryGetProperty("prompts", out _));
-        Assert.Equal(id != "microsoft-groups", capabilities.TryGetProperty("tools", out _));
+        Assert.Equal(id is not ("microsoft-groups" or "microsoft-reports"), capabilities.TryGetProperty("tools", out _));
         foreach (var (method, property) in new[] { ("resources/list", "resources"), ("resources/templates/list", "resourceTemplates") })
         {
             var result = (await ReadRpc(await host.McpAsync(endpoint, token, method))).GetProperty("result");

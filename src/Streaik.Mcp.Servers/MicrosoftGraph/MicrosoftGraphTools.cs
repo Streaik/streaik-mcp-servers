@@ -37,6 +37,9 @@ public static class MicrosoftGraphTools
         ["microsoft-outlook-mail"] = [typeof(GraphOutlookMail)],
         ["microsoft-outlook-mail-folders"] = [typeof(GraphOutlookMailFolders)],
         ["microsoft-outlook-delegated-mail"] = [typeof(GraphOutlookDelegatedMail)],
+        ["microsoft-outlook-settings"] = [typeof(GraphOutlookSettings)],
+        ["microsoft-outlook-utils"] = [typeof(GraphOutlookUtils)],
+        ["microsoft-device-management"] = [typeof(GraphDevices)],
         ["microsoft-security"] = [typeof(GraphAudit)],
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
         ["microsoft-outlook-calendar-permissions"] = [typeof(GraphOutlookCalendarPermissions)],
@@ -98,7 +101,15 @@ public static class MicrosoftGraphTools
             (path.StartsWith("/beta/", StringComparison.Ordinal) || path.StartsWith("/v1.0/", StringComparison.Ordinal)) ||
             path == "/beta/security/auditLog/queries" && method == HttpMethod.Post ||
             AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path) ||
-            AllowedPlannerWrite(method, path);
+            AllowedPlannerWrite(method, path) || AllowedDeviceWrite(method, path);
+
+        private static bool AllowedDeviceWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "deviceManagement", "managedDevices", { Length: > 0 }, "retire"]) => true,
+            ("DELETE", ["", "beta", "deviceManagement", "managedDevices", { Length: > 0 }]) => true,
+            ("DELETE", ["", "beta", "devices", { Length: > 0 }]) => true,
+            _ => false,
+        };
 
         private static bool AllowedPlannerWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
         {

@@ -58,7 +58,8 @@ internal sealed class GraphMcp
             _entry.Id == "sharepoint" && uri.AbsolutePath.EndsWith("/contentTypes", StringComparison.Ordinal))
             return await MicrosoftGraphTools.ReadWorkspaceResourceAsync(_entry.Id, request, ct);
 
-        var content = await request.Services!.GetRequiredService<GraphReads>().ReadAsync(uri, input, match.MimeType, ct);
+        var content = await request.Services!.GetRequiredService<GraphReads>().ReadAsync(uri, input, match.MimeType, ct,
+            allowReportDownload: _entry.Id == "microsoft-reports");
         return new() { Contents = [content] };
     }
 

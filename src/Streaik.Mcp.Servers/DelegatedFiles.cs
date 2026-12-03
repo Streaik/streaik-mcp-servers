@@ -65,6 +65,36 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
     internal Task<byte[]> DownloadDriveFileAsync(string driveId, string itemId, string toolToken, CancellationToken ct, int limit = 32 * 1024 * 1024) =>
         DownloadAsync(EncodeId(driveId), EncodeId(itemId), limit, ct, toolToken);
 
+    internal async Task<(string DriveId, string ItemId)> ResolveOutlookDestinationAsync(string url, string toolToken, CancellationToken ct)
+    {
+        if (!TryOutlookDriveUrl(url, out var uri))
+            throw new ArgumentException("Supply an HTTPS SharePoint or OneDrive folder link.");
+        var item = await ResolveAsync(uri, ct, toolToken);
+        if (!IsObject(item, "folder")) throw new ArgumentException("The Microsoft link must point to a folder.");
+        return (Drive(item), Id(item));
+    }
+
+    internal async Task<ResourceLinkBlock> SaveOutlookFileAsync((string DriveId, string ItemId) folder,
+        string name, string mime, byte[] bytes, string toolToken, CancellationToken ct)
+    {
+        var parent = $"v1.0/drives/{folder.DriveId}/items/{folder.ItemId}";
+        using var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = MediaTypeHeaderValue.TryParse(mime, out var mediaType)
+            ? mediaType : new MediaTypeHeaderValue("application/octet-stream");
+        var item = await JsonAsync(HttpMethod.Put, new Uri(Graph, $"{parent}:/{Uri.EscapeDataString(name)}:/content"), ct, content, toolToken);
+        if (Value(item, "webUrl") is null || FileMime(item) is null)
+            item = await JsonAsync(HttpMethod.Get, new Uri(Graph, $"v1.0/drives/{folder.DriveId}/items/{Id(item)}"), ct, toolToken: toolToken);
+        if (!TryOutlookDriveUrl(Value(item, "webUrl"), out var uri))
+            throw new DelegatedFileException("Microsoft Graph did not return a usable link for the uploaded file.");
+        return new ResourceLinkBlock
+        {
+            Uri = uri.AbsoluteUri, Name = Value(item, "name") ?? name, MimeType = FileMime(item) ?? mime,
+            Description = Value(item, "description"),
+            Size = item.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var length)
+                ? length : bytes.LongLength,
+        };
+    }
+
     internal async Task<ImageFolder?> PrepareImageDestinationAsync(string? folderUrl, CancellationToken ct)
     {
         await AuthorizeAsync(ct);
@@ -245,6 +275,14 @@ internal sealed class DelegatedFiles(IHttpContextAccessor context, IServiceProvi
     }
     private static bool SafeWebUrl(Uri uri) => uri.Scheme == "https" && uri.IsDefaultPort && uri.HostNameType == UriHostNameType.Dns &&
         uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
+    private static bool TryOutlookDriveUrl(string? value, out Uri uri)
+    {
+        uri = null!;
+        if (value is not { Length: > 0 and <= 4096 } || !Uri.TryCreate(value, UriKind.Absolute, out var parsed) ||
+            !SafeWebUrl(parsed) || !(IsMicrosoftHost(parsed) || parsed.IdnHost == "onedrive.live.com")) return false;
+        uri = parsed;
+        return true;
+    }
     private static bool SameGraphPath(Uri uri, Uri expected) => SafeWebUrl(uri) && uri.IdnHost == Graph.Host &&
         uri.AbsolutePath.Equals(expected.AbsolutePath, StringComparison.Ordinal);
 }
