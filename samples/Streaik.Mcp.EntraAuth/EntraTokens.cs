@@ -191,8 +191,7 @@ internal sealed class McpOnBehalfOf(IHttpContextAccessor accessor, IEntraTokens 
     public async Task<string> GetAccessTokenAsync(string target, CancellationToken cancellationToken = default)
     {
         var context = accessor.HttpContext;
-        if (context?.Features.Get<ValidatedMcpAccess>() is not { } access ||
-            !(access.Resource.Obo ?? access.Resource.Profile.DownstreamScopes).TryGetValue(target, out var scope))
+        if (context?.Features.Get<ValidatedMcpAccess>() is not { } access || ResolveScope(access.Resource, target) is not { } scope)
             throw new UnauthorizedAccessException("No delegated access is configured for this MCP request and target.");
 
         using var ct = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.RequestAborted);
@@ -204,5 +203,17 @@ internal sealed class McpOnBehalfOf(IHttpContextAccessor accessor, IEntraTokens 
             ["scope"] = scope,
         }, ct.Token);
         return !string.IsNullOrWhiteSpace(token) ? token : throw new InvalidOperationException("Entra did not grant downstream delegated access.");
+    }
+
+    private static string? ResolveScope(McpResource resource, string target)
+    {
+        var scopes = resource.Obo ?? resource.Profile.DownstreamScopes;
+        if (resource.Obo?.TryGetValue(Servers.SharePoint.SharePointMcpTools.ScopeKey, out var template) != true)
+            return scopes.GetValueOrDefault(target);
+
+        var tenant = resource.Profile.SharePointTenantName;
+        // The SharePoint tenant's scope also covers its personal-site host. Never derive the scope from user input.
+        return tenant is not null && (target == $"{tenant}.sharepoint.com" || target == $"{tenant}-my.sharepoint.com")
+            ? template.Replace("{tenantName}", tenant, StringComparison.Ordinal) : null;
     }
 }

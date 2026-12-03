@@ -1,11 +1,12 @@
 using System.Text.RegularExpressions;
 using Streaik.Mcp.Servers;
+using Streaik.Mcp.Servers.SharePoint;
 
 namespace Streaik.Mcp.EntraAuth;
 
 internal sealed record EntraProfile(string Name, string TenantId, string ClientId, string ClientSecret, string Scope,
     IReadOnlySet<string> ExchangeClients, string? V1Audience, IReadOnlySet<string> DirectBearerClients,
-    IReadOnlyDictionary<string, string> DownstreamScopes)
+    IReadOnlyDictionary<string, string> DownstreamScopes, string? SharePointTenantName)
 {
     internal string Authority => $"https://login.microsoftonline.com/{TenantId}";
     internal string ScopeName => Scope[(Scope.LastIndexOf('/') + 1)..];
@@ -84,8 +85,9 @@ internal sealed class EntraProfiles
         var servers = McpCatalog.Servers.Where(pair => pair.Value.Obo is not null || access.IsManaged(pair.Key)).ToDictionary(pair => pair.Key, pair =>
         {
             var (id, entry) = pair;
-            if (entry.Obo is { } obo && (obo.Count != 1 || !obo.TryGetValue(GraphReads.Target, out var scopes) ||
-                !IsDownstreamScopeSet(scopes, GraphReads.Origin + "/")))
+            if (entry.Obo is { } obo && (obo.Count != 1 || (SharePointMcpTools.IsClassicServer(id)
+                ? !obo.TryGetValue(SharePointMcpTools.ScopeKey, out var template) || template != SharePointMcpTools.ScopeTemplate
+                : !obo.TryGetValue(GraphReads.Target, out var scopes) || !IsDownstreamScopeSet(scopes, GraphReads.Origin + "/"))))
                 throw Invalid($"MCP catalog OBO scopes for '{id}'");
             // Shares resolution requires Files.ReadWrite even for input. Image outputs go to the signed-in user's drive.
             var scopesForResource = entry.Obo ?? new Dictionary<string, string>(StringComparer.Ordinal)
@@ -123,7 +125,10 @@ internal sealed class EntraProfiles
         var downstream = options.GetSection("DownstreamScopes").Get<Dictionary<string, string>>() ?? [];
         if (downstream.Values.Any(value => !IsDownstreamScopeSet(value)))
             throw Invalid(options.Path + ":DownstreamScopes");
-        return new EntraProfile(name, tenant.ToString("D"), client.ToString("D"), secret, scope, exchangeClients, v1Audience, directBearerClients, downstream);
+        var sharePointTenantName = options["SharePointTenantName"]?.Trim().ToLowerInvariant();
+        if (sharePointTenantName is not null && !Regex.IsMatch(sharePointTenantName, @"\A[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?\z", RegexOptions.CultureInvariant))
+            throw Invalid(options.Path + ":SharePointTenantName");
+        return new EntraProfile(name, tenant.ToString("D"), client.ToString("D"), secret, scope, exchangeClients, v1Audience, directBearerClients, downstream, sharePointTenantName);
     }
 
     private static HashSet<string> ReadClients(IConfigurationSection options, string key) =>

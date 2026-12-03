@@ -77,6 +77,7 @@ internal sealed partial class GraphResource
             if (path && (value.IndexOfAny(['\\', '?', '#', '%']) >= 0 ||
                 (name == "{folderPath}" ? value.Split('/').Any(part => part is "" or "." or "..") : value.Contains('/') || value is "." or ".."))) return false;
             if (name is "{top}" or "{maxResults}" && (!int.TryParse(value, System.Globalization.NumberStyles.None, null, out var top) || top <= 0)) return false;
+            if (name == "{principalId}" && !Guid.TryParseExact(value, "D", out _)) return false;
         }
         return true;
     }

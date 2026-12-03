@@ -157,6 +157,8 @@ public sealed partial class BridgeTests
     [InlineData("microsoft-sites", "https://graph.microsoft.com/beta/sites/contoso.sharepoint.com:/sites/project:/lists?$select=id,displayName,name,webUrl,list")]
     [InlineData("microsoft-sharepoint-pages", "https://graph.microsoft.com/beta/sites/site-1/pages/page-1/microsoft.graph.sitePage?$expand=canvasLayout,webParts")]
     [InlineData("microsoft-contacts", "https://graph.microsoft.com/beta/me/contactFolders/folder-1/contacts")]
+    [InlineData("microsoft-service-health", "https://graph.microsoft.com/beta/admin/serviceAnnouncement/messages/MC12345")]
+    [InlineData("microsoft-role-management", "https://graph.microsoft.com/beta/roleManagement/directory/roleAssignmentScheduleInstances?$filter=principalId%20eq%20'76ac8989-d75b-4308-830d-4caffef39c65'&$top=100")]
     public async Task CatalogCapabilitiesReadThroughResourceBoundDelegation(string id, string uri)
     {
         await using var host = await Fixture.StartAsync();
@@ -176,7 +178,7 @@ public sealed partial class BridgeTests
         var capabilities = discovered.GetProperty("capabilities");
         Assert.True(capabilities.TryGetProperty("resources", out _));
         Assert.Equal(definition.GetProperty("prompts").GetArrayLength() > 0, capabilities.TryGetProperty("prompts", out _));
-        Assert.Equal(id is not ("microsoft-groups" or "microsoft-reports"), capabilities.TryGetProperty("tools", out _));
+        Assert.Equal(id is not ("microsoft-groups" or "microsoft-reports" or "microsoft-service-health" or "microsoft-role-management"), capabilities.TryGetProperty("tools", out _));
         foreach (var (method, property) in new[] { ("resources/list", "resources"), ("resources/templates/list", "resourceTemplates") })
         {
             var result = (await ReadRpc(await host.McpAsync(endpoint, token, method))).GetProperty("result");
@@ -390,7 +392,8 @@ public sealed partial class BridgeTests
 
         internal static async Task<Fixture> StartAsync(bool bridge = true, bool headerAuth = false, bool directV1 = false,
             Dictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null, bool forwardScheme = false,
-            HttpMessageHandler? graphTools = null, HttpMessageHandler? sharePointPrompt = null, HttpMessageHandler? graphReads = null)
+            HttpMessageHandler? graphTools = null, HttpMessageHandler? sharePointPrompt = null, HttpMessageHandler? graphReads = null,
+            HttpMessageHandler? sharePointRest = null)
         {
             var entra = new FakeEntra();
             var downstream = new FakeGraph();
@@ -434,6 +437,8 @@ public sealed partial class BridgeTests
                 .ConfigurePrimaryHttpMessageHandler(() => graphTools ?? new ToolGraphStub(_ => throw new InvalidOperationException("Unexpected outbound Graph tool call.")));
             builder.Services.AddHttpClient("StreaikMcpSharePointPrompt")
                 .ConfigurePrimaryHttpMessageHandler(() => sharePointPrompt ?? new ToolGraphStub(_ => throw new InvalidOperationException("Unexpected outbound SharePoint prompt call.")));
+            builder.Services.AddHttpClient(Streaik.Mcp.Servers.SharePoint.SharePointMcpTools.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => sharePointRest ?? new ToolGraphStub(_ => throw new InvalidOperationException("Unexpected outbound classic SharePoint call.")));
             var app = builder.Build();
             if (forwardScheme)
                 app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto });

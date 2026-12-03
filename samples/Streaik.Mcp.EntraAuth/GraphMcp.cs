@@ -5,6 +5,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Streaik.Mcp.Servers;
 using Streaik.Mcp.Servers.MicrosoftGraph;
+using Streaik.Mcp.Servers.SharePoint;
 
 namespace Streaik.Mcp.EntraAuth;
 
@@ -18,6 +19,7 @@ internal sealed class GraphMcp
     private readonly ListResourceTemplatesResult _templates;
     private readonly List<CatalogPrompt> _prompts;
     private readonly GraphResource[] _graphResources;
+    private readonly SharePointResource[] _sharePointResources;
 
     private GraphMcp(McpCatalog.Entry entry)
     {
@@ -29,6 +31,8 @@ internal sealed class GraphMcp
         _graphResources = _resources.Resources.Select(resource => (resource.Uri, resource.MimeType))
             .Concat(_templates.ResourceTemplates.Select(template => (Uri: template.UriTemplate, template.MimeType)))
             .Where(item => GraphResource.HasGraphPrefix(item.Uri)).Select(item => new GraphResource(item.Uri, item.MimeType)).ToArray();
+        _sharePointResources = SharePointMcpTools.IsClassicServer(entry.Id)
+            ? _templates.ResourceTemplates.Select(template => new SharePointResource(template.UriTemplate, template.MimeType)).ToArray() : [];
     }
 
     internal static GraphMcp? Find(string id) => Catalog.Value.GetValueOrDefault(id);
@@ -37,7 +41,8 @@ internal sealed class GraphMcp
     {
         session.ServerInfo = _entry.CreateServerInfo();
         if (_entry.Instructions is { } instructions) session.ServerInstructions = instructions;
-        session.ToolCollection = MicrosoftGraphTools.Create(_entry.Id, session.ServerInfo.Icons);
+        session.ToolCollection = SharePointMcpTools.IsClassicServer(_entry.Id)
+            ? SharePointMcpTools.Create(_entry.Id, session.ServerInfo.Icons) : MicrosoftGraphTools.Create(_entry.Id, session.ServerInfo.Icons);
         // Handlers preserve order and multiple catalog entries with the same URI template.
         session.Handlers = new McpServerHandlers();
         if (_resources.Resources.Count != 0 || _templates.ResourceTemplates.Count != 0)
@@ -54,6 +59,13 @@ internal sealed class GraphMcp
     private async ValueTask<ReadResourceResult> ReadAsync(RequestContext<ReadResourceRequestParams> request, CancellationToken ct)
     {
         var input = request.Params?.Uri ?? "";
+        if (SharePointMcpTools.IsClassicServer(_entry.Id))
+        {
+            if (!SharePointMcpTools.TryUri(input, out var sharePointUri) ||
+                _sharePointResources.FirstOrDefault(resource => resource.Matches(sharePointUri)) is not { } sharePointMatch)
+                throw new McpProtocolException("Resource not found in this MCP catalog.", McpErrorCode.ResourceNotFound);
+            return await SharePointMcpTools.ReadResourceAsync(request.Services!, sharePointUri, input, sharePointMatch.MimeType, ct);
+        }
         if (!GraphResource.TryGraphUri(input, out var uri) || _graphResources.FirstOrDefault(resource => resource.Matches(uri)) is not { } match ||
             _entry.Id == "sharepoint" && uri.AbsolutePath.EndsWith("/contentTypes", StringComparison.Ordinal))
             return await MicrosoftGraphTools.ReadWorkspaceResourceAsync(_entry.Id, request, ct);

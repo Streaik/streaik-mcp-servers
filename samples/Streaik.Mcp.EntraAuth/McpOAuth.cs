@@ -31,6 +31,7 @@ internal static class McpOAuth
         {
             GraphReads.Add(services);
             MicrosoftGraphTools.AddServices(services);
+            Servers.SharePoint.SharePointMcpTools.AddServices(services);
         }
         services.AddHttpClient(EntraTokens.HttpClientName, client =>
         {

@@ -102,7 +102,8 @@ internal static class GraphToolSupport
 
     internal static T Elicit<T>(this RequestContext<CallToolRequestParams> context, T defaults,
         CancellationToken ct = default, string? message = null, T? noFormFallback = null,
-        string? targetId = null, string? secretArgument = null, bool preserveOmittedValues = false) where T : class, new()
+        string? targetId = null, string? secretArgument = null, bool preserveOmittedValues = false,
+        Func<T, string?>? confirmRemoval = null, string? confirmationDescription = null) where T : class, new()
     {
         var type = typeof(T);
         var fields = type.GetProperties().ToDictionary(p => p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? p.Name);
@@ -113,6 +114,9 @@ internal static class GraphToolSupport
             Properties = fields.ToDictionary(field => field.Key, field => Schema(field.Value, defaults)),
             Required = fields.Where(field => field.Value.IsDefined(typeof(RequiredAttribute))).Select(field => field.Key).ToList(),
         };
+        const string confirmation = "confirmation";
+        if (confirmRemoval is not null)
+            schema.Properties.Add(confirmation, new ElicitRequestParams.StringSchema { Title = "Confirm removal", Description = confirmationDescription, MaxLength = 8192 });
         var values = context.ElicitForm(key, message is null ? description : string.Format(CultureInfo.InvariantCulture, description, message),
             schema, ct, context.ElicitationStateSuffix(message, targetId, secretArgument));
         if (values is null)
@@ -120,6 +124,7 @@ internal static class GraphToolSupport
         var input = preserveOmittedValues ? defaults : new T();
         foreach (var (name, value) in values)
         {
+            if (confirmRemoval is not null && name == confirmation) continue;
             var field = fields[name];
             try
             {
@@ -132,6 +137,8 @@ internal static class GraphToolSupport
                         .SingleOrDefault(option => string.Equals(text, EnumValue(option), StringComparison.Ordinal));
                     parsed = choice?.GetValue(null) ?? throw new JsonException();
                 }
+                else if (fieldType == typeof(Dictionary<string, JsonElement>))
+                    parsed = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(value.GetString()!, OutputJson);
                 else parsed = value.Deserialize(field.PropertyType, OutputJson);
                 if (parsed is null && schema.Required.Contains(name)) throw new JsonException();
                 if (parsed is string textValue && (field.GetCustomAttribute<MaxLengthAttribute>() is { } limit && textValue.Length > limit.Length ||
@@ -141,6 +148,10 @@ internal static class GraphToolSupport
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
             { throw new ToolElicitationException($"Invalid elicitation value for {name}."); }
         }
+        if (confirmRemoval?.Invoke(input) is { } expected &&
+            (!values.TryGetValue(confirmation, out var entered) || entered.ValueKind != JsonValueKind.String ||
+                !string.Equals(entered.GetString(), expected, StringComparison.Ordinal)))
+            throw new ToolElicitationException("The confirmation did not match the removal target. Nothing was deleted.");
         return input;
     }
 
@@ -194,7 +205,11 @@ internal static class GraphToolSupport
         {
             Title = field.Name, Description = description,
             Format = type == typeof(Uri) ? "uri" : type == typeof(DateTimeOffset) || type == typeof(DateTime) ? "date-time" : null,
-            Default = value switch { DateTimeOffset time => time.ToString("O"), DateTime time => time.ToString("O"), _ => value?.ToString() },
+            Default = value switch
+            {
+                DateTimeOffset time => time.ToString("O"), DateTime time => time.ToString("O"),
+                Dictionary<string, JsonElement> json => JsonSerializer.Serialize(json), _ => value?.ToString(),
+            },
             MinLength = field.GetCustomAttribute<MinLengthAttribute>()?.Length,
             MaxLength = field.GetCustomAttribute<MaxLengthAttribute>()?.Length,
         };
