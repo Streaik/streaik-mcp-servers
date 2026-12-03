@@ -54,6 +54,8 @@ public static class MicrosoftGraphTools
         ["microsoft-planner"] = [typeof(GraphPlanner)],
         ["microsoft-profile-card"] = [typeof(GraphProfileCardProperties)],
         ["microsoft-search-configuration"] = [typeof(GraphSearchBookmarks), typeof(GraphSearchAnswers)],
+        ["microsoft-purview-ediscovery"] = [typeof(GraphEdiscoveryCases)],
+        ["microsoft-records-management"] = [typeof(GraphRetentionLabels)],
         ["microsoft-taxonomy"] = [typeof(GraphTaxonomy)],
         ["microsoft-todo"] = [typeof(GraphToDo)],
         ["microsoft-workbooks"] = [typeof(GraphWorkbooks)],
@@ -115,7 +117,16 @@ public static class MicrosoftGraphTools
             path == "/beta/security/auditLog/queries" && method == HttpMethod.Post ||
             AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path) ||
             AllowedPlannerWrite(method, path) || AllowedDeviceWrite(method, path) || AllowedProfileCardWrite(method, path) ||
-            AllowedSearchConfigurationWrite(method, path) || AllowedTaxonomyWrite(method, path) || AllowedBookingsWrite(method, path);
+            AllowedSearchConfigurationWrite(method, path) || AllowedTaxonomyWrite(method, path) || AllowedBookingsWrite(method, path) ||
+            AllowedPurviewWrite(method, path);
+
+        private static bool AllowedPurviewWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "v1.0", "security", "cases", "ediscoveryCases"] or ["", "v1.0", "security", "labels", "retentionLabels"]) => true,
+            ("PATCH" or "DELETE", ["", "v1.0", "security", "cases", "ediscoveryCases", { Length: > 0 }] or
+                ["", "v1.0", "security", "labels", "retentionLabels", { Length: > 0 }]) => true,
+            _ => false,
+        };
 
         private static bool AllowedBookingsWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
         {

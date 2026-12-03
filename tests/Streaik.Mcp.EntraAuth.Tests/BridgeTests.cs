@@ -163,6 +163,10 @@ public sealed partial class BridgeTests
     [InlineData("microsoft-browser-management", "https://graph.microsoft.com/beta/browserSiteLists/list-1/browserSharedCookies")]
     [InlineData("microsoft-device-updates", "https://graph.microsoft.com/beta/admin/windows/updates/deploymentAudiences/audience-1/applicableContent")]
     [InlineData("microsoft-software-updates", "https://graph.microsoft.com/beta/deviceManagement/deviceCompliancePolicies/policy-1")]
+    [InlineData("microsoft-identity-protection", "https://graph.microsoft.com/beta/identityProtection/riskyUsers?$filter=riskLevel%20eq%20'high'&$top=100")]
+    [InlineData("microsoft-identity-governance", "https://graph.microsoft.com/beta/identityGovernance/entitlementManagement/accessPackageAssignmentPolicies?$filter=accessPackageId%20eq%20'package-1'&$top=100")]
+    [InlineData("microsoft-purview-ediscovery", "https://graph.microsoft.com/v1.0/security/cases/ediscoveryCases/case-1/custodians")]
+    [InlineData("microsoft-records-management", "https://graph.microsoft.com/v1.0/security/labels/retentionLabels/label-1/descriptors")]
     public async Task CatalogCapabilitiesReadThroughResourceBoundDelegation(string id, string uri)
     {
         await using var host = await Fixture.StartAsync();
@@ -183,7 +187,8 @@ public sealed partial class BridgeTests
         Assert.True(capabilities.TryGetProperty("resources", out _));
         Assert.Equal(definition.GetProperty("prompts").GetArrayLength() > 0, capabilities.TryGetProperty("prompts", out _));
         Assert.Equal(id is not ("microsoft-groups" or "microsoft-reports" or "microsoft-service-health" or "microsoft-role-management" or
-            "microsoft-browser-management" or "microsoft-device-updates" or "microsoft-software-updates"), capabilities.TryGetProperty("tools", out _));
+            "microsoft-browser-management" or "microsoft-device-updates" or "microsoft-software-updates" or
+            "microsoft-identity-protection" or "microsoft-identity-governance"), capabilities.TryGetProperty("tools", out _));
         foreach (var (method, property) in new[] { ("resources/list", "resources"), ("resources/templates/list", "resourceTemplates") })
         {
             var result = (await ReadRpc(await host.McpAsync(endpoint, token, method))).GetProperty("result");
