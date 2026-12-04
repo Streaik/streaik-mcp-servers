@@ -14,7 +14,8 @@ internal sealed record EntraProfile(string Name, string TenantId, string ClientI
     internal string Route => $"/oauth/{Name}";
 }
 
-internal sealed record McpResource(EntraProfile Profile, string Url, string MetadataUrl, IReadOnlyDictionary<string, string>? Obo, bool Custom = false);
+internal sealed record McpResource(EntraProfile Profile, string Url, string MetadataUrl, IReadOnlyDictionary<string, string>? Obo,
+    bool Custom = false, bool RequireWrapped = false);
 
 internal sealed class EntraProfiles
 {
@@ -103,13 +104,17 @@ internal sealed class EntraProfiles
                 ? !obo.TryGetValue(SharePointMcpTools.ScopeKey, out var template) || template != SharePointMcpTools.ScopeTemplate
                 : !obo.TryGetValue(GraphReads.Target, out var scopes) || !IsDownstreamScopeSet(scopes, GraphReads.Origin + "/"))))
                 throw Invalid($"MCP catalog OBO scopes for '{id}'");
+            if (entry.SimplicateEntraOnly && entry.Obo?.GetValueOrDefault(GraphReads.Target) !=
+                GraphReads.Origin + "/User.Read " + GraphReads.Origin + "/Contacts.ReadWrite")
+                throw Invalid($"MCP catalog OBO scopes for '{id}'");
             // Shares resolution requires Files.ReadWrite even for input. Image outputs go to the signed-in user's drive.
             var scopesForResource = entry.Simplicate ? entry.Obo : entry.Obo ?? new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [GraphReads.Target] = GraphReads.Origin + "/Files.ReadWrite",
             };
             return new McpResource(profile, baseUri.AbsoluteUri.TrimEnd('/') + entry.CanonicalPath,
-                baseUri.GetLeftPart(UriPartial.Authority) + ResourceMetadata + baseUri.AbsolutePath.TrimEnd('/') + entry.CanonicalPath, scopesForResource);
+                baseUri.GetLeftPart(UriPartial.Authority) + ResourceMetadata + baseUri.AbsolutePath.TrimEnd('/') + entry.CanonicalPath,
+                scopesForResource, RequireWrapped: entry.SimplicateEntraOnly);
         }, StringComparer.Ordinal);
         return new EntraProfiles(baseUri, profiles, servers, publicClients)
         { CustomEnabled = !string.IsNullOrWhiteSpace(configuration.GetConnectionString("CustomMcp")) };

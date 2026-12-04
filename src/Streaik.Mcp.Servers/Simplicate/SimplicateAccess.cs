@@ -83,6 +83,11 @@ public static class SimplicateHosting
     {
         services.AddSingleton(options);
         services.AddSimplicate();
+        services.AddHttpClient(SimplicateOutlook.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+            client.MaxResponseContentBufferSize = 8 * 1024 * 1024;
+        }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(Handler);
     }
 
     public static void AddSimplicate(this IServiceCollection services)
@@ -121,15 +126,18 @@ public static class SimplicateHosting
     private static void MapSimplicateCore(this WebApplication app, SimplicateOptions? options, string? entraPolicy,
         Action<string, IEndpointConventionBuilder>? bindResource)
     {
-        foreach (var entry in McpCatalog.Servers.Values.Where(entry => entry.Simplicate))
+        foreach (var entry in McpCatalog.Servers.Values.Where(entry => entry.Simplicate &&
+            (!entry.SimplicateEntraOnly || entraPolicy is not null)))
+        foreach (var path in entry.RoutePaths)
         {
+            var metadata = path == entry.CanonicalPath ? entry.Server : (System.Text.Json.JsonElement?)null;
             var endpoint = entry.Id == "simplicate"
-                ? app.MapStreaikMcpRelay(entry.CanonicalPath, entry.Server,
+                ? app.MapStreaikMcpRelay(path, entry.Server,
                     app.Services.GetRequiredService<SimplicateRelay>().RelayAsync, entraPolicy, "SimplicateMcp")
-                : app.MapStreaikMcpTransport(entry.CanonicalPath, entry.Server,
+                : app.MapStreaikMcpTransport(path, metadata,
                     SimplicateModules.Configure(entry), entraPolicy, "SimplicateMcp");
 
-            bindResource?.Invoke(entry.CanonicalPath, endpoint);
+            bindResource?.Invoke(path, endpoint);
             endpoint.Add(builder =>
             {
                 var next = builder.RequestDelegate!;

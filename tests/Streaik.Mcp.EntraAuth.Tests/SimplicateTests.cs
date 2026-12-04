@@ -42,6 +42,13 @@ public sealed partial class BridgeTests
         var remotes = catalog.GetProperty("servers").EnumerateArray().Select(item => item.GetProperty("server").GetProperty("remotes")[0])
             .ToDictionary(remote => new Uri(remote.GetProperty("url").GetString()!).AbsolutePath);
 
+        foreach (var path in new[] { "/simplicate-crm", "/simplicate-hrm", "/simplicate-timeline", "/simplicate-documents", "/simplicate-projectsettings" })
+            Assert.Contains(new Uri(origin + path).AbsolutePath, remotes.Keys);
+        Assert.DoesNotContain(new Uri(origin + "/simplicate-project-settings").AbsolutePath, remotes.Keys);
+        var syncPath = new Uri(origin + "/simplicate-contact-sync").AbsolutePath;
+        if (headerAuth) Assert.DoesNotContain(syncPath, remotes.Keys);
+        else Assert.Equal("Authorization", Assert.Single(remotes[syncPath].GetProperty("headers").EnumerateArray()).GetProperty("name").GetString());
+
         var reads = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["/simplicate-hours"] = "simplicate_hours_get_hours",

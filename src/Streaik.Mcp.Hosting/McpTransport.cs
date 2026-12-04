@@ -64,8 +64,8 @@ public static class McpTransport
         Action<McpServerOptions> configureSession, string? authorizationPolicy = null, string? corsPolicy = null) =>
         MapTransport(app, path, server, configureSession, authorizationPolicy, corsPolicy);
 
-    /// <summary>Maps a discoverable stateless transport configured from each authenticated request.</summary>
-    public static IEndpointConventionBuilder MapStreaikMcpTransport(this WebApplication app, string path, JsonElement server,
+    /// <summary>Maps a stateless transport configured per request, with optional discovery metadata.</summary>
+    public static IEndpointConventionBuilder MapStreaikMcpTransport(this WebApplication app, string path, JsonElement? server,
         Func<HttpContext, McpServerOptions, CancellationToken, Task> configureSession, string? authorizationPolicy = null, string? corsPolicy = null) =>
         MapTransport(app, path, server, configureSession, authorizationPolicy, corsPolicy);
 

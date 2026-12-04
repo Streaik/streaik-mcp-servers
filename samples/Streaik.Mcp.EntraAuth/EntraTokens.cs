@@ -164,6 +164,7 @@ internal sealed class McpBearerHandler(IOptionsMonitor<AuthenticationSchemeOptio
             !bearer.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) || bearer.Parameter is not { } raw)
             return AuthenticateResult.NoResult();
         var wrapped = WrappedTokens.IsWrapped(raw);
+        if (resource.RequireWrapped && !wrapped) return AuthenticateResult.Fail("This MCP resource requires a resource-bound access token.");
         var assertion = wrapped ? tokens.Read(resource, raw) : await entra.ValidateDirectAsync(resource.Profile, raw, Context.RequestAborted);
         if (assertion is null || assertion.ExpiresAt <= DateTimeOffset.UtcNow)
         {

@@ -19,6 +19,7 @@ public static class McpCatalog
     {
         public string? Instructions { get; init; }
         public bool Simplicate => Id == "simplicate" || global::Streaik.Mcp.Servers.Simplicate.SimplicateModules.Contains(Id);
+        public bool SimplicateEntraOnly => Id == "simplicate-contact-sync";
         private string ServerName => Server.GetProperty("name").GetString()!.Split('/')[^1];
         // AIHappey lowercases the original name without splitting compound words.
         public string CanonicalPath => "/" + ServerName.ToLowerInvariant();

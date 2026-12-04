@@ -6,7 +6,9 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Mcp.Servers.Simplicate.CRM;
 using Streaik.Mcp.Servers.Simplicate.Hours;
+using Streaik.Mcp.Servers.Simplicate.HRM;
 using Streaik.Mcp.Servers.Simplicate.Invoices;
 using Streaik.Mcp.Servers.Simplicate.Projects;
 using Streaik.Mcp.Servers.Simplicate.Sales;
@@ -16,14 +18,20 @@ namespace Streaik.Mcp.Servers.Simplicate;
 
 internal static class SimplicateModules
 {
-    private static readonly IReadOnlyDictionary<string, (Type Tools, bool CurrentUser)> Modules =
-        new Dictionary<string, (Type, bool)>(StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, (Type? Tools, bool CurrentUser)> Modules =
+        new Dictionary<string, (Type?, bool)>(StringComparer.Ordinal)
         {
             ["simplicate-projects"] = (typeof(SimplicateProjects), true),
             ["simplicate-workflows"] = (typeof(SimplicateWorkflows), true),
             ["simplicate-hours"] = (typeof(SimplicateHours), true),
             ["simplicate-sales"] = (typeof(SimplicateSales), true),
             ["simplicate-invoices"] = (typeof(SimplicateInvoices), false),
+            ["simplicate-crm"] = (typeof(SimplicateCRM), true),
+            ["simplicate-hrm"] = (typeof(SimplicateHRM), true),
+            ["simplicate-contact-sync"] = (typeof(SimplicateContactSync), false),
+            ["simplicate-timeline"] = (null, false),
+            ["simplicate-documents"] = (null, false),
+            ["simplicate-project-settings"] = (null, false),
         };
 
     internal static bool Contains(string id) => Modules.ContainsKey(id);
@@ -67,15 +75,24 @@ internal static class SimplicateModules
                     throw new McpProtocolException("This is not a listed Simplicate resource for the request organization.", McpErrorCode.InvalidParams);
 
                 using var response = await request.Services!.Simplicate().SendAsync(HttpMethod.Get, uri, null, ct);
+                if (entry.Id == "simplicate-documents" && uri.AbsolutePath == "/api/v2/storage/loadfile")
+                {
+                    var mediaType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
+                    if (mediaType != "application/json" && !mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase))
+                        return new() { Contents = [BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, mediaType)] };
+                }
                 return new() { Contents = [new TextResourceContents { Uri = input, MimeType = "application/json", Text = await response.Content.ReadAsStringAsync(ct) }] };
             });
             session.ServerInfo = entry.CreateServerInfo();
             session.ServerInstructions = entry.Instructions;
-            var tools = LocalToolSupport.CreateTools(module.Tools);
-            if (module.CurrentUser)
-                foreach (var tool in LocalToolSupport.CreateTools(typeof(SimplicateCurrentUser))) tools.Add(tool);
-            foreach (var tool in tools) tool.ProtocolTool.Icons ??= session.ServerInfo.Icons;
-            session.ToolCollection = tools;
+            if (module.Tools is { } type)
+            {
+                var tools = LocalToolSupport.CreateTools(type);
+                if (module.CurrentUser)
+                    foreach (var tool in LocalToolSupport.CreateTools(typeof(SimplicateCurrentUser))) tools.Add(tool);
+                foreach (var tool in tools) tool.ProtocolTool.Icons ??= session.ServerInfo.Icons;
+                session.ToolCollection = tools;
+            }
             session.Handlers = new();
             catalogResources.Configure(session.Handlers);
             new CatalogPrompts(runtime).Configure(session.Handlers);

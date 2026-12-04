@@ -1,0 +1,369 @@
+using static Streaik.Mcp.Servers.Simplicate.SimplicateRecordTools;
+using System.ComponentModel;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace Streaik.Mcp.Servers.Simplicate.CRM;
+
+internal static partial class SimplicateCRM
+{
+    [McpServerTool(OpenWorld = false,
+        ReadOnly = true,
+        Destructive = false,
+        UseStructuredContent = true,
+        OutputSchemaType = typeof(SimplicateData<SimplicateOrganization>),
+        Name = "simplicate_crm_get_organizations",
+        Title = "Get organizations")]
+    [Description("Get organizations, filtered by organization filters.")]
+    public static async Task<CallToolResult?> SimplicateCRM_GetOrganizations(
+     IServiceProvider serviceProvider,
+     RequestContext<CallToolRequestParams> requestContext,
+      [Description("(partial) Organization name.")] string? organizationName = null,
+      [Description("Text value of industry name.")] string? industryName = null,
+      [Description("Text value of relation type.")] string? relationType = null,
+      [Description("(partial) text value of team name.")] string? teamName = null,
+      [Description("Visiting address locality")] string? visitingAddressLocality = null,
+      [Description("(partial) text value of the relation manager name")] string? relationManager = null,
+      [Description("Offset used for pagination")] int? offset = null,
+      [Description("The limit of max allowed results")] int? limit = null,
+     CancellationToken cancellationToken = default) =>
+          await requestContext.WithStructuredContent(async () =>
+     {
+
+         var filters = new List<string>();
+
+         if (!string.IsNullOrWhiteSpace(organizationName))
+             filters.Add($"q[name]=*{Uri.EscapeDataString(organizationName)}*");
+
+         if (!string.IsNullOrWhiteSpace(industryName))
+             filters.Add($"q[industry.name]=*{Uri.EscapeDataString(industryName)}*");
+
+         if (!string.IsNullOrWhiteSpace(relationType))
+             filters.Add($"q[relation_type.label]=*{Uri.EscapeDataString(relationType)}*");
+
+         if (!string.IsNullOrWhiteSpace(teamName))
+             filters.Add($"q[teams.name]=*{Uri.EscapeDataString(teamName)}*");
+
+         if (!string.IsNullOrWhiteSpace(relationManager))
+             filters.Add($"q[relation_manager.name]=*{Uri.EscapeDataString(relationManager)}*");
+
+         if (!string.IsNullOrWhiteSpace(visitingAddressLocality))
+             filters.Add($"q[visiting_address.locality]=*{Uri.EscapeDataString(visitingAddressLocality)}*");
+
+         filters.Add("sort=-created_at");
+         return await serviceProvider.Simplicate().ReadSearchAsync<SimplicateOrganization>("/crm/organization", string.Join("&", filters), limit, offset, cancellationToken);
+     });
+
+    [Description("Get my organization profiles")]
+    [McpServerTool(
+        Title = "Get my organization profiles",
+        Name = "simplicate_crm_get_my_organization_profiles",
+        UseStructuredContent = true,
+        OutputSchemaType = typeof(SimplicateData<SimplicateMyOrganizationProfile>),
+        OpenWorld = false,
+        ReadOnly = true)]
+    public static async Task<CallToolResult?> SimplicateCRM_GetMyOrganzizationProfiles(
+         IServiceProvider serviceProvider,
+         RequestContext<CallToolRequestParams> requestContext,
+         CancellationToken cancellationToken = default) =>
+        await requestContext.WithStructuredContent(async () =>
+     {
+
+         var items = await serviceProvider.Simplicate().ListAsync<SimplicateMyOrganizationProfile>("/crm/myorganizationprofile", string.Join("&", new[]
+             {
+                    "sort=name"
+             }), 10_000, cancellationToken);
+
+         return new SimplicateData<SimplicateMyOrganizationProfile>()
+         {
+             Data = items,
+             Metadata = new SimplicateMetadata()
+             {
+                 Count = items.Count,
+             }
+         };
+     });
+
+    [Description("Create a new organization in Simplicate CRM")]
+    [McpServerTool(Title = "Create new organization in Simplicate",
+        Destructive = true,
+        ReadOnly = false,
+        Idempotent = false,
+        OpenWorld = false)]
+    public static async Task<CallToolResult?> SimplicateCRM_CreateOrganization(
+        [Description("The full name of the organization.")] string name,
+        IServiceProvider serviceProvider,
+        RequestContext<CallToolRequestParams> requestContext,
+        [Description("Industry id.")] string? industryId = null,
+        [Description("The organization relation type id.")] string? relationTypeId = null,
+        [Description("A note or description about the organization.")] string? note = null,
+        [Description("The primary email address for the organization.")] string? email = null,
+        [Description("The main website URL of the organization.")] Uri? url = null,
+        [Description("LinkedIn url.")] Uri? linkedInUrl = null,
+        CancellationToken cancellationToken = default) => await serviceProvider.PostSimplicateResourceAsync(
+                requestContext,
+                "/crm/organization",
+                new SimplicateNewOrganization
+                {
+                    Name = name,
+                    Note = note,
+                    LinkedInUrl = linkedInUrl,
+                    Email = email,
+                    IsActive = true,
+                    Url = url,
+                    Industry = industryId,
+                    RelationTypeId = relationTypeId
+                },
+                  dto => new
+                  {
+                      name = dto.Name,
+                      note = dto.Note,
+                      email = dto.Email,
+                      coc_code = dto.CocCode,
+                      phone = dto.Phone,
+                      linkedin_url = dto.LinkedInUrl,
+                      vat_number = dto.VatNumber,
+                      url = dto.Url,
+                      teams = dto.Teams.BuildSimplicateTeamAssignments(),
+                      industry = !string.IsNullOrEmpty(dto.Industry) ? new
+                      {
+                          id = dto.Industry
+                      } : null,
+                      relation_type = !string.IsNullOrEmpty(dto.RelationTypeId) ? new
+                      {
+                          id = dto.RelationTypeId
+                      } : null,
+                      relation_manager = !string.IsNullOrEmpty(dto.RelationManagerId) ? new
+                      {
+                          id = dto.RelationManagerId
+                      } : null
+                  },
+                  GetOrganizationWriteElicitOverridesAsync,
+                  cancellationToken
+             );
+
+
+    [Description("Update an organization in Simplicate CRM")]
+    [McpServerTool(Title = "Update organization in Simplicate",
+            ReadOnly = false,
+            Idempotent = false,
+            Destructive = true,
+            OpenWorld = false)]
+    public static async Task<CallToolResult?> SimplicateCRM_UpdateOrganization(
+            string organizationId,
+            IServiceProvider serviceProvider,
+            RequestContext<CallToolRequestParams> requestContext,
+            string? name = null,
+            string? note = null,
+            string? email = null,
+            string? phone = null,
+            Uri? url = null,
+            string? industryId = null,
+            string? relationTypeId = null,
+            string? relationManagerId = null,
+            string? cocCode = null,
+            string? vatNumber = null,
+            bool? isActive = null,
+            Uri? linkedinUrl = null,
+            CancellationToken cancellationToken = default)
+    {
+        var dto = new SimplicateNewOrganization
+        {
+            Name = name,
+            Note = note,
+            Email = email,
+            Phone = phone,
+            RelationManagerId = relationManagerId,
+            RelationTypeId = relationTypeId,
+            CocCode = cocCode,
+            IsActive = isActive,
+            LinkedInUrl = linkedinUrl,
+            VatNumber = vatNumber,
+            Url = url,
+            Industry = industryId
+        };
+
+        return await serviceProvider.PutSimplicateResourceMergedAsync<SimplicateOrganization, SimplicateNewOrganization>(
+            requestContext,
+            "/crm/organization/" + RecordSegment(organizationId.EnsurePrefix("organization")),
+            dto,
+            (existingOrganization, d) => new
+            {
+                name = d.Name,
+                note = d.Note,
+                email = d.Email,
+                coc_code = d.CocCode,
+                is_active = d.IsActive,
+                phone = d.Phone,
+                linkedin_url = d.LinkedInUrl,
+                vat_number = d.VatNumber,
+                url = d.Url,
+                industry = !string.IsNullOrEmpty(d.Industry)
+                    ? new { id = d.Industry }
+                    : null,
+                relation_type = !string.IsNullOrEmpty(d.RelationTypeId)
+                    ? new { id = d.RelationTypeId }
+                    : null,
+                relation_manager = !string.IsNullOrEmpty(d.RelationManagerId)
+                    ? new { id = d.RelationManagerId }
+                    : null,
+                teams = d.Teams.BuildSimplicateTeamAssignments(existingOrganization?.Teams?.Select(team => team.Id))
+            },
+            MapOrganizationToWriteModel,
+            GetOrganizationWriteElicitOverridesAsync,
+             cancellationToken);
+    }
+
+    private static async Task<IReadOnlyDictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>?>
+        GetOrganizationWriteElicitOverridesAsync(
+            IServiceProvider serviceProvider,
+            RequestContext<CallToolRequestParams> requestContext,
+            SimplicateNewOrganization dto,
+            CancellationToken cancellationToken)
+    {
+
+        var industries = await serviceProvider.Simplicate().ListAsync<SimplicateIndustry>("/crm/industry", "sort=name&select=id,name", 10_000, cancellationToken);
+
+        var industryOptions = industries
+            .Where(x => !string.IsNullOrWhiteSpace(x.Id))
+            .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.First())
+            .OrderBy(x => x.Name ?? x.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(x => new ElicitRequestParams.EnumSchemaOption
+            {
+                Title = string.IsNullOrWhiteSpace(x.Name) ? x.Id : x.Name,
+                Const = x.Id
+            })
+            .ToArray();
+
+        ElicitRequestParams.PrimitiveSchemaDefinition industrySchema = industryOptions.Length > 0
+            ? new ElicitRequestParams.TitledSingleSelectEnumSchema
+            {
+                Title = "Industry",
+                Description = "Select the organization industry. Clients see the industry names, while the submitted value remains the Simplicate industry id.",
+                Default = dto.Industry,
+                OneOf = industryOptions
+            }
+            : new ElicitRequestParams.StringSchema
+            {
+                Title = "Industry",
+                Description = "Industry id.",
+                Default = dto.Industry
+            };
+
+        var overrides = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["industry"] = industrySchema
+        };
+
+        var employeeOverrides = await serviceProvider.BuildSimplicateEmployeeElicitOverridesAsync<SimplicateNewOrganization>(
+            requestContext,
+            [
+                new SimplicateElicitFieldOverride
+                {
+                    PropertyName = nameof(SimplicateNewOrganization.RelationManagerId),
+                    Title = "Relation manager",
+                    Description = "Select the organization relation manager.",
+                    DefaultValue = dto.RelationManagerId
+                }
+            ],
+            cancellationToken);
+
+        foreach (var employeeOverride in employeeOverrides)
+            overrides[employeeOverride.Key] = employeeOverride.Value;
+
+        var relationTypeOverrides = await serviceProvider.BuildSimplicateRelationTypeElicitOverridesAsync<SimplicateNewOrganization>(
+            requestContext,
+            [
+                new SimplicateElicitFieldOverride
+                {
+                    PropertyName = nameof(SimplicateNewOrganization.RelationTypeId),
+                    Title = "Relation type",
+                    Description = "Select the organization relation type.",
+                    DefaultValue = dto.RelationTypeId
+                }
+            ],
+            relationTypeScope: "crm",
+            cancellationToken: cancellationToken);
+
+        foreach (var relationTypeOverride in relationTypeOverrides)
+            overrides[relationTypeOverride.Key] = relationTypeOverride.Value;
+
+        var teamOverrides = await serviceProvider.BuildSimplicateTeamsElicitOverridesAsync<SimplicateNewOrganization>(
+            requestContext,
+            [
+                new SimplicateElicitFieldOverride
+                {
+                    PropertyName = nameof(SimplicateNewOrganization.Teams),
+                    Title = "Teams",
+                    Description = "Select one or more teams for the organization.",
+                    DefaultValues = dto.Teams
+                }
+            ],
+            cancellationToken);
+
+        foreach (var teamOverride in teamOverrides)
+            overrides[teamOverride.Key] = teamOverride.Value;
+
+        return overrides;
+    }
+
+    private static SimplicateNewOrganization MapOrganizationToWriteModel(SimplicateOrganization organization)
+        => new()
+        {
+            Name = organization.Name,
+            Note = organization.Note,
+            Email = organization.Email,
+            Phone = organization.Phone,
+            Url = TryCreateAbsoluteUri(organization.Url),
+            LinkedInUrl = TryCreateAbsoluteUri(organization.LinkedinUrl),
+            CocCode = organization.CocCode,
+            VatNumber = organization.VatNumber,
+            Industry = organization.Industry?.Id,
+            RelationTypeId = organization.RelationType?.Id,
+            RelationManagerId = organization.RelationManager?.Id,
+            Teams = organization.Teams?
+                .Where(team => !string.IsNullOrWhiteSpace(team.Id))
+                .Select(team => team.Id)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            IsActive = organization.IsActive,
+        };
+
+    private static Uri? TryCreateAbsoluteUri(string? value)
+        => Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            ? uri
+            : null;
+
+    [Description("Delete an organization in Simplicate CRM after typed confirmation of the exact organization id.")]
+    [McpServerTool(Title = "Delete organization in Simplicate",
+        Name = "simplicate_crm_delete_organization",
+        ReadOnly = false,
+        Idempotent = false,
+        Destructive = true,
+        OpenWorld = false)]
+    public static async Task<CallToolResult?> SimplicateCRM_DeleteOrganization(
+        [Description("The Simplicate organization id.")] string organizationId,
+        IServiceProvider serviceProvider,
+        RequestContext<CallToolRequestParams> requestContext,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedOrganizationId = organizationId.EnsurePrefix("organization");
+
+        return await requestContext.ConfirmAndDeleteAsync(new ConfirmDeleteSimplicateOrganization(), answer => answer.Name, normalizedOrganizationId,
+            async ct => await serviceProvider.DeleteSimplicateResourceAsync(
+                "/crm/organization/" + RecordSegment(normalizedOrganizationId),
+                $"Organization '{normalizedOrganizationId}' deleted.",
+                ct),
+            $"Organization '{normalizedOrganizationId}' deleted.",
+            cancellationToken);
+    }
+}
+
+[Description("Please confirm deletion of the Simplicate organization id: {0}")]
+public sealed class ConfirmDeleteSimplicateOrganization
+{
+    [Description("Type the exact organization id to confirm deletion.")]
+    public string? Name { get; set; }
+}
+

@@ -56,7 +56,8 @@ public sealed partial class BridgeTests
         var remotes = catalog.GetProperty("servers").EnumerateArray().Select(item => item.GetProperty("server"))
             .ToDictionary(server => server.GetProperty("remotes")[0].GetProperty("url").GetString()!);
 
-        var migrations = McpCatalog.Servers.Values.Where(entry => entry.CanonicalPath != "/" + entry.Id).ToArray();
+        // Simplicate aliases require the optional Vault-backed host configuration and are covered separately.
+        var migrations = McpCatalog.Servers.Values.Where(entry => !entry.Simplicate && entry.CanonicalPath != "/" + entry.Id).ToArray();
         Assert.Equal(39, migrations.Length);
         var todo = McpCatalog.Servers["microsoft-todo"];
         Assert.Equal("/microsoft-todo", Assert.Single(todo.RoutePaths));

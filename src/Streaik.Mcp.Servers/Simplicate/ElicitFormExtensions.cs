@@ -72,6 +72,8 @@ internal static class ElicitFormExtensions
                 prop => prop.GetJsonPropertyName(),
                 prop =>
                 {
+                    if (propertyOverrides?.TryGetValue(prop.GetJsonPropertyName(), out var schema) == true)
+                        return schema;
                     object? defVal = defaultValues == null
                         ? null
                         : prop.GetValue(defaultValues);
@@ -236,12 +238,11 @@ internal static class ElicitFormExtensions
                 Default = defaultValue,
                 //   Default = prop.GetDefaultValue() as bool?
             },
-            // Add more cases if needed (enums, arrays, etc.)
             _ => new ElicitRequestParams.StringSchema
             {
                 Title = title,
-                Default = defaultValue,
-                Description = desc
+                Default = defaultValue is null ? null : JsonSerializer.Serialize((object)defaultValue),
+                Description = $"{desc} Enter JSON for this field."
             }
         };
     }
