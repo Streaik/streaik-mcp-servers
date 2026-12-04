@@ -19,7 +19,7 @@ public sealed partial class BridgeTests
         var registry = await listed.Content.ReadFromJsonAsync<JsonElement>();
         var remotes = registry.GetProperty("servers").EnumerateArray()
             .Select(item => item.GetProperty("server").GetProperty("remotes")[0].GetProperty("url").GetString()).ToArray();
-        foreach (var (path, count) in new[] { (CustomHosting.ContentEditor, 26), (CustomHosting.SecurityEditor, 8) })
+        foreach (var (path, count) in new[] { ("/modelcontext-editor", 26), ("/modelcontext-security", 8) })
         {
             var endpoint = Base + path;
             Assert.Contains(endpoint, remotes);
@@ -47,7 +47,7 @@ public sealed partial class BridgeTests
             }
         }
 
-        foreach (var path in new[] { "/custom-mcp-editor", "/custom-mcp-security-editor" })
+        foreach (var path in new[] { "/custom-mcp-editor", "/custom-mcp-security-editor", "/custom/editor", "/custom/security" })
         {
             Assert.DoesNotContain(Base + path, remotes);
             using var obsolete = await host.McpAsync(Base + path);

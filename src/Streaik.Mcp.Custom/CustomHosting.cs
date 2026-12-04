@@ -28,6 +28,7 @@ public sealed class CustomMcpRoutes(IEnumerable<string> reservedIds)
 {
     private readonly HashSet<string> _reserved = reservedIds.Concat([
         "custom", "oauth", "v0.1", "custom-mcp-editor", "custom-mcp-security-editor",
+        CustomHosting.ContentEditor[1..], CustomHosting.SecurityEditor[1..],
     ]).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     internal bool IsServerId(string? id) => CustomDefinition.IsId(id) && !_reserved.Contains(id!);
@@ -50,9 +51,8 @@ public sealed class CustomMcpRoutes(IEnumerable<string> reservedIds)
 
 public static class CustomHosting
 {
-    // Use the already reserved /custom namespace so new management URLs cannot take over a live custom ID.
-    public const string ContentEditor = "/custom/editor";
-    public const string SecurityEditor = "/custom/security";
+    public const string ContentEditor = "/modelcontext-editor";
+    public const string SecurityEditor = "/modelcontext-security";
     private const string ServerRoute = "/{id:streaikCustomMcpId}";
 
     public static IServiceCollection AddStreaikCustomMcp(this IServiceCollection services, CustomMcpRoutes routes)
@@ -94,8 +94,9 @@ public static class CustomHosting
             };
         });
 
-        void MapEditor(string path, string id, string title, string description, params Type[] toolTypes)
+        void MapEditor(string path, string title, string description, params Type[] toolTypes)
         {
+            var id = path[1..];
             var server = JsonSerializer.SerializeToElement(new Dictionary<string, object>
             {
                 ["$schema"] = McpDiscovery.ServerSchema, ["name"] = id, ["title"] = title,
@@ -121,9 +122,9 @@ public static class CustomHosting
             });
         }
 
-        MapEditor(ContentEditor, "modelcontext-editor", "ModelContext Editor", "Edit the content of custom MCP servers you own.",
+        MapEditor(ContentEditor, "ModelContext Editor", "Edit the content of custom MCP servers you own.",
             typeof(CustomContentTools), typeof(CustomPromptTools), typeof(CustomResourceTools));
-        MapEditor(SecurityEditor, "modelcontext-security", "ModelContext Security", "Manage connection and discovery policies for custom MCP servers you own.",
+        MapEditor(SecurityEditor, "ModelContext Security", "Manage connection and discovery policies for custom MCP servers you own.",
             typeof(CustomSecurityTools));
     }
 

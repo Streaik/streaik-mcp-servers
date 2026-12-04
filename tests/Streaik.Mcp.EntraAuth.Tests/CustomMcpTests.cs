@@ -169,7 +169,8 @@ public sealed partial class BridgeTests
         Assert.Equal(HttpStatusCode.NotFound, (await host.McpAsync(legacy, releaseToken, "server/discover")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await host.McpAsync(release + "/", releaseToken, "server/discover")).StatusCode);
 
-        foreach (var reserved in new[] { "modelcontext-utils", "openai-images", "oauth", "v0.1", "custom", "custom-mcp-editor" })
+        foreach (var reserved in new[] { "modelcontext-utils", "openai-images", "oauth", "v0.1", "custom",
+            "custom-mcp-editor", "custom-mcp-security-editor", "modelcontext-editor", "modelcontext-security" })
             Assert.True((await RpcTool(editor, editorialToken, "create_custom_mcp", new { id = reserved })).GetProperty("isError").GetBoolean());
         var created = await Tool(editor, editorialToken, "create_custom_mcp", new { id = name, title = "Sales" });
         Assert.Equal(release, created.GetProperty("url").GetString());

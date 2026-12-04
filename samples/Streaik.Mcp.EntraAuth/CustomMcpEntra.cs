@@ -21,17 +21,12 @@ internal static class CustomMcpEntra
             (Func<HttpContext, McpResource?>)(context => settings.CustomResource(context.Request.Path.Value ?? ""))), "StreaikMcp");
 
         var metadataBase = EntraProfiles.ResourceMetadata + settings.Prefix;
-        IResult Metadata(HttpContext context, string path) =>
-            context.Request.Path.Value == metadataBase + path && settings.CustomResource(path) is { } resource ? Results.Json(new
+        app.MapGet(metadataBase + "/{id}", (string id, HttpContext context) =>
+            context.Request.Path.Value == metadataBase + "/" + id && settings.CustomResource("/" + id) is { } resource ? Results.Json(new
             {
                 resource = resource.Url, authorization_servers = new[] { settings.Issuer(resource.Profile) },
                 scopes_supported = new[] { resource.Profile.Scope }, bearer_methods_supported = new[] { "header" },
-            }) : Results.NotFound();
-
-        app.MapGet(metadataBase + "/{id}", (string id, HttpContext context) => Metadata(context, "/" + id))
-            .AllowAnonymous().RequireCors("StreaikMcp");
-        foreach (var path in new[] { CustomHosting.ContentEditor, CustomHosting.SecurityEditor })
-            app.MapGet(metadataBase + path, (HttpContext context) => Metadata(context, path)).AllowAnonymous().RequireCors("StreaikMcp");
+            }) : Results.NotFound()).AllowAnonymous().RequireCors("StreaikMcp");
     }
 
     private sealed class CustomEntraAccess(IHttpContextAccessor accessor, IEntraTokens tokens) : ICustomWebAccess
