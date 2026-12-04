@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,7 +27,7 @@ public sealed class CustomWebResourceOptions
 public static class CustomWebResources
 {
     internal const string Client = "StreaikCustomMcpResources";
-    internal const int MaxBytes = 8 * 1024 * 1024;
+    internal const int MaxBytes = PublicWebResources.MaxBytes;
 
     public static IServiceCollection AddCustomWebResources<TAccess>(this IServiceCollection services) where TAccess : class, ICustomWebAccess
     {
@@ -38,43 +37,8 @@ public static class CustomWebResources
             .Validate(options => options.MaxPdfDownloadBytes is >= MaxBytes and <= 64 * 1024 * 1024,
                 "MaxPdfDownloadBytes must be between 8 and 64 MiB.").ValidateOnStart();
         services.AddHttpClient(Client, client => client.Timeout = TimeSpan.FromSeconds(20)).RemoveAllLoggers()
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
-                ConnectTimeout = TimeSpan.FromSeconds(5), ConnectCallback = ConnectPublicAsync,
-            });
+            .ConfigurePrimaryHttpMessageHandler(PublicWebResources.CreateHandler);
         return services;
-    }
-
-    private static async ValueTask<Stream> ConnectPublicAsync(SocketsHttpConnectionContext context, CancellationToken ct)
-    {
-        var endpoint = context.DnsEndPoint;
-        var addresses = await Dns.GetHostAddressesAsync(endpoint.Host, ct);
-        // Use the actual validated IP for the connection; letting the HTTP client resolve again would reopen DNS rebinding.
-        foreach (var ip in addresses.Where(IsPublic))
-        {
-            var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-            try
-            {
-                await socket.ConnectAsync(new IPEndPoint(ip, endpoint.Port), ct);
-                return new NetworkStream(socket, ownsSocket: true);
-            }
-            catch (SocketException) { socket.Dispose(); }
-            catch { socket.Dispose(); throw; }
-        }
-        throw new HttpRequestException("No permitted public address for the MCP resource.");
-    }
-
-    internal static bool IsPublic(IPAddress ip)
-    {
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        var b = ip.GetAddressBytes();
-        if (b.Length == 4) return b[0] is > 0 and < 224 and not (10 or 127) &&
-            !(b[0] == 100 && b[1] is >= 64 and <= 127 || b[0] == 169 && b[1] == 254 || b[0] == 172 && b[1] is >= 16 and <= 31 ||
-              b[0] == 192 && (b[1] is 0 or 168 || b[1] == 88 && b[2] == 99) || b[0] == 198 && (b[1] is 18 or 19 || b[1] == 51 && b[2] == 100) ||
-              b[0] == 203 && b[1] == 0 && b[2] == 113 || ip.Equals(IPAddress.Parse("168.63.129.16")));
-        return (b[0] & 0xe0) == 0x20 && !(b[0] == 0x20 && (b[1] == 2 || b[1] == 1 && (b[2] <= 1 || b[2] == 0x0d && b[3] == 0xb8))) &&
-            !(b[0] == 0x3f && b[1] == 0xff);
     }
 
     internal sealed class Reader(IHttpClientFactory clients, ICustomWebAccess access, IPdfResourceTextExtractor? pdf = null,
@@ -94,16 +58,21 @@ public static class CustomWebResources
                 var token = target.Scope is null ? null : await access.GetTokenAsync(target.Scope, ct)
                     ?? throw Failure("Entra did not grant delegated access to this resource. Check downstream consent and the user's access to the data.");
                 using var client = clients.CreateClient(Client);
+                if (target.Scope is null)
+                {
+                    using var publicResponse = await PublicWebResources.GetPublicAsync(client, uri, ct);
+                    return await ResultAsync(publicResponse, uri, input, mimeType, page, ct);
+                }
                 if (target.News is { } news)
                     return await news.ReadAsync(input, page, async (endpoint, cancellation) =>
                     {
                         using var data = await GetAsync(client, target with { Uri = endpoint }, token, cancellation);
                         DemandSuccess(data);
-                        using var json = JsonDocument.Parse(await ReadBytesAsync(data.Content, MaxBytes, cancellation));
+                        using var json = JsonDocument.Parse(await PublicWebResources.ReadBytesAsync(data.Content, MaxBytes, cancellation));
                         return json.RootElement.Clone();
                     }, ct);
                 using var response = await GetAsync(client, target, token, ct);
-                if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+                if (PublicWebResources.IsRedirect(response.StatusCode))
                 {
                     var next = response.Headers.Location is { } location && Uri.TryCreate(target.Uri, location, out var absolute) ? absolute : null;
                     if (next is null || !CustomResourceUris.TryHttps(next.AbsoluteUri, out var redirect) ||
@@ -116,7 +85,7 @@ public static class CustomWebResources
                 return await ResultAsync(response, uri, input, mimeType, page, ct);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw Failure("The resource read timed out."); }
-            catch (HttpRequestException) { throw Failure("The upstream resource could not be read."); }
+            catch (Exception ex) when (ex is HttpRequestException or IOException) { throw Failure("The upstream resource could not be read."); }
             catch (JsonException) { throw Failure("The upstream API returned invalid JSON for this resource."); }
         }
 
@@ -136,7 +105,9 @@ public static class CustomWebResources
             var mime = ResolveMediaType(response.Content.Headers, uri, hint);
             var pdfCandidate = mime.Equals("application/pdf", StringComparison.OrdinalIgnoreCase);
             var max = pdfCandidate && pdf is not null ? options?.Value.MaxPdfDownloadBytes ?? CustomWebResourceOptions.DefaultPdfDownloadBytes : MaxBytes;
-            var bytes = await ReadBytesAsync(response.Content, max, ct);
+            var bytes = await PublicWebResources.ReadBytesAsync(response.Content, max, ct);
+            if (page.IsRequested && ResourceReadPage.IsCsv(mime))
+                return new() { Contents = [BlobResourceContents.FromBytes(bytes, input, PublicWebResources.CsvMediaType(response.Content.Headers, uri) ?? mime)] };
             if (pdfCandidate && pdf is not null)
             {
                 string? converted = null;
@@ -161,10 +132,11 @@ public static class CustomWebResources
         private static string ResolveMediaType(HttpContentHeaders headers, Uri uri, string? hint)
         {
             const string Binary = "application/octet-stream";
+            if (PublicWebResources.CsvMediaType(headers, uri) is { } csv) return MediaTypeHeaderValue.Parse(csv).MediaType!;
             var actual = headers.ContentType?.MediaType;
             var suggested = MediaTypeHeaderValue.TryParse(hint, out var type) ? type.MediaType?.ToLowerInvariant() : null;
             if (actual is not null && !actual.Equals(Binary, StringComparison.OrdinalIgnoreCase)) return actual;
-            if (suggested is "application/pdf" or "text/plain" or "text/markdown" or "text/x-markdown") return suggested;
+            if (suggested is "application/pdf" or "text/plain" or "text/markdown" or "text/x-markdown" || ResourceReadPage.IsCsv(suggested)) return suggested!;
             var name = (headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName)?.Trim('"') ?? uri.AbsolutePath;
             if (name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return "application/pdf";
             if (name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase)) return "text/markdown";
@@ -182,20 +154,6 @@ public static class CustomWebResources
                 ? "The upstream API did not authorize this read. Check downstream delegated consent and the user's resource permissions." : "The upstream API could not complete this read.");
         }
 
-        private static async Task<ReadOnlyMemory<byte>> ReadBytesAsync(HttpContent content, int maxBytes, CancellationToken ct)
-        {
-            McpProtocolException TooLarge() => Failure($"The upstream resource exceeds the {maxBytes / (1024d * 1024):0.##} MiB download limit.");
-            if (content.Headers.ContentLength > maxBytes) throw TooLarge();
-            await using var stream = await content.ReadAsStreamAsync(ct);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[64 * 1024];
-            for (int count; (count = await stream.ReadAsync(chunk, ct)) > 0;)
-            {
-                if (buffer.Length + count > maxBytes) throw TooLarge();
-                buffer.Write(chunk, 0, count);
-            }
-            return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
-        }
     }
 
     internal static McpProtocolException Failure(string message) => new(message, McpErrorCode.InternalError);

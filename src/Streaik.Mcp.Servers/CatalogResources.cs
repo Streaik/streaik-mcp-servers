@@ -31,4 +31,7 @@ internal sealed class CatalogResources
         handlers.ListResourceTemplatesHandler = (_, _) => ValueTask.FromResult(templates);
         handlers.ReadResourceHandler = read;
     }
+
+    internal bool Advertises(string uri) => resources.Resources.Any(resource => resource.Uri == uri) ||
+        templates.ResourceTemplates.Any(template => template.UriTemplate == uri);
 }

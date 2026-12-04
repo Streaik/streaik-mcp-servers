@@ -43,7 +43,7 @@ public sealed partial class BridgeTests
             Assert.True(capabilities.TryGetProperty("tools", out _));
             Assert.True(capabilities.TryGetProperty("prompts", out _));
             Assert.Equal(hasCompletion, capabilities.TryGetProperty("completions", out _));
-            Assert.False(capabilities.TryGetProperty("resources", out _));
+            Assert.True(capabilities.TryGetProperty("resources", out _));
 
             var prompts = Result(await ReadRpc(await host.McpAsync(url, method: "prompts/list"))).GetProperty("prompts");
             Assert.Equal(promptCount, prompts.GetArrayLength());

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Streaik.Mcp.Hosting;
 
 namespace Streaik.Mcp.Custom;
 
@@ -9,13 +10,9 @@ public static partial class CustomResourceUris
 
     public static bool TryHttps(string? text, out Uri uri)
     {
-        uri = null!;
-        if (text is not { Length: > 0 and <= 8192 } || text.Any(ch => ch is '\\' or '#' || char.IsControl(ch) || char.IsWhiteSpace(ch)) ||
-            !Uri.TryCreate(text, UriKind.Absolute, out var candidate) || !candidate.IsWellFormedOriginalString() || candidate.Scheme != "https" ||
-            !candidate.IsDefaultPort || candidate.UserInfo.Length != 0 || candidate.HostNameType != UriHostNameType.Dns ||
-            candidate.IdnHost.EndsWith('.') || !candidate.IdnHost.Contains('.')) return false;
-        uri = candidate;
-        return true;
+        var supported = PublicWebResources.TryHttps(text, out var candidate);
+        uri = candidate!;
+        return supported;
     }
 
     public static bool IsSupported(string? value, bool template)

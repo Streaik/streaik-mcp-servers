@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +9,9 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers.Content;
+using Streaik.Mcp.Servers.MicrosoftGraph;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
 using UglyToad.PdfPig.Writer;
@@ -59,7 +63,7 @@ public sealed class ResourceDecodingTests
         AssertText(registered.GetProperty("contents")[0], PdfUri, "text/plain", "Fixture page 1\nFixture page 2");
 
         var discovery = Result(await RequestAsync(host, "/modelcontext-utils", "server/discover"));
-        Assert.False(discovery.GetProperty("capabilities").TryGetProperty("resources", out _));
+        Assert.True(discovery.GetProperty("capabilities").TryGetProperty("resources", out _));
         var missing = await RequestAsync(host, "/fixture", "resources/read", "test://fixtures/missing");
         Assert.Equal((int)McpErrorCode.ResourceNotFound, missing.GetProperty("error").GetProperty("code").GetInt32());
     }
@@ -76,6 +80,81 @@ public sealed class ResourceDecodingTests
         await using var host = await StartAsync(new ReadResourceResult { Contents = [blob] });
         var result = Result(await RequestAsync(host, "/fixture", "resources/read", BundleUri));
         AssertText(Assert.Single(result.GetProperty("contents").EnumerateArray()), blob.Uri, outputMime, text);
+    }
+
+    [Theory]
+    [InlineData(true, "text/csv")]
+    [InlineData(false, "application/csv")]
+    public async Task CsvPagesKeepWholeRecordsAndOriginalSeparators(bool fromBlob, string mime)
+    {
+        const string firstPage = "name;note\r\nCafé;\"first line\r\nsecond \"\"quoted\"\" line\"\r\n";
+        const string lastPage = "last;value";
+        const string uri = "test://fixtures/rows.csv";
+        ResourceContents original = fromBlob
+            ? BlobResourceContents.FromBytes(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(firstPage + lastPage)).ToArray(), uri, mime + "; charset=utf-16")
+            : new TextResourceContents { Uri = uri, MimeType = mime, Text = firstPage + lastPage };
+        original.Meta = new() { ["label"] = "rows" };
+        await using var host = await StartAsync(new ReadResourceResult { Contents = [original], Meta = new() { ["fixture"] = true } });
+
+        var first = Result(await RequestAsync(host, "/fixture", "resources/read", BundleUri, limit: 2));
+        Assert.True(first.GetProperty("_meta").GetProperty("fixture").GetBoolean());
+        var contents = first.GetProperty("contents")[0];
+        AssertText(contents, uri, mime, firstPage);
+        Assert.Equal("rows", contents.GetProperty("_meta").GetProperty("label").GetString());
+        var cursor = contents.GetProperty("_meta").GetProperty("nextCursor").GetString();
+        Assert.Equal("csv:2", cursor);
+        var last = Result(await RequestAsync(host, "/fixture", "resources/read", BundleUri, limit: 1, cursor: cursor)).GetProperty("contents")[0];
+        AssertText(last, uri, mime, lastPage);
+        Assert.False(last.GetProperty("_meta").TryGetProperty("nextCursor", out _));
+        foreach (var invalid in new[] { "line:1", "csv:-1", "csv:9999" })
+        {
+            var error = await RequestAsync(host, "/fixture", "resources/read", BundleUri, cursor: invalid);
+            Assert.Equal((int)McpErrorCode.InvalidParams, error.GetProperty("error").GetProperty("code").GetInt32());
+        }
+        AssertText(Result(await RequestAsync(host, "/fixture", "resources/read", BundleUri)).GetProperty("contents")[0], uri, mime, firstPage + lastPage);
+        Assert.Single(original.Meta);
+    }
+
+    [Fact]
+    public async Task CsvPageSizeStopsBeforeNextRecordAndNeverSplitsAnOversizedOne()
+    {
+        var body = new string('a', ResourceReadPage.MaxTextPageCharacters) + ",b";
+        await using var host = await StartAsync(new ReadResourceResult { Contents = [Blob("wide.csv", "text/csv", "a,b\n" + body)] });
+        var first = Result(await RequestAsync(host, "/fixture", "resources/read", BundleUri, limit: 2)).GetProperty("contents")[0];
+        Assert.Equal("a,b\n", first.GetProperty("text").GetString());
+        var cursor = first.GetProperty("_meta").GetProperty("nextCursor").GetString();
+        var error = await RequestAsync(host, "/fixture", "resources/read", BundleUri, cursor: cursor);
+        Assert.Contains("page size", error.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public void WorkbookImportStillPreservesHeadersAndValidatesRows()
+    {
+        var records = GraphWorkbooks.ReadCsv(" Name ;Note\r\n Ada ;\"first line\r\nsecond line\"\r\n", default);
+        Assert.Equal(2, records.Count);
+        Assert.Equal([" Name ", "Note"], records[0]);
+        Assert.Equal(["Ada", "first line\r\nsecond line"], records[1]);
+        Assert.Throws<ValidationException>(() => GraphWorkbooks.ReadCsv("", default));
+        Assert.Throws<ValidationException>(() => GraphWorkbooks.ReadCsv("Name,Note\nAda", default));
+    }
+
+    [Theory]
+    [InlineData("/modelcontext-utils")]
+    [InlineData("/ep-online")]
+    public async Task CatalogRoutesReadUnlistedPublicCsvWithoutForwardingCredentials(string endpoint)
+    {
+        using var upstream = new PublicStub();
+        await using var host = await StartAsync(new ReadResourceResult(), publicReader: upstream);
+        const string uri = "https://files.example.test/report.csv";
+        var page = Result(await RequestAsync(host, endpoint, "resources/read", uri, limit: 1, callerKey: "caller-key"));
+        AssertText(page.GetProperty("contents")[0], uri, "text/csv", "a,b\n");
+        Assert.Equal(new Uri(uri), Assert.Single(upstream.Calls));
+        if (endpoint == "/modelcontext-utils")
+            Assert.Empty(Result(await RequestAsync(host, endpoint, "resources/list")).GetProperty("resources").EnumerateArray());
+
+        foreach (var denied in new[] { "https://127.0.0.1/report.csv", "https://graph.microsoft.com/v1.0/me", "https://files.example.test/redirect" })
+            Assert.True((await RequestAsync(host, endpoint, "resources/read", denied)).TryGetProperty("error", out _));
+        Assert.Equal(2, upstream.Calls.Count);
     }
 
     [Fact]
@@ -147,13 +226,31 @@ public sealed class ResourceDecodingTests
         }
     }
 
-    private static async Task<WebApplication> StartAsync(ReadResourceResult bundle, byte[]? pdf = null, IContentDecoder? custom = null)
+    private sealed class PublicStub : HttpMessageHandler
+    {
+        public List<Uri> Calls { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.False(request.Headers.Contains("Authorization"));
+            Assert.False(request.Headers.Contains("Cookie"));
+            Calls.Add(request.RequestUri!);
+            return Task.FromResult(request.RequestUri!.AbsolutePath == "/redirect"
+                ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://other.example.test/report.csv") } }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("a,b\n1,2", Encoding.UTF8, "text/plain") });
+        }
+    }
+
+    private static async Task<WebApplication> StartAsync(ReadResourceResult bundle, byte[]? pdf = null, IContentDecoder? custom = null,
+        HttpMessageHandler? publicReader = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddAuthorizationBuilder().AddPolicy("fixture", policy => policy.RequireAssertion(_ => true));
         builder.Services.AddStreaikMcp(builder.Configuration, headerAuth: true);
         if (custom is not null) builder.Services.AddSingleton(custom);
+        if (publicReader is not null) builder.Services.AddHttpClient(PublicWebResources.ClientName).ConfigurePrimaryHttpMessageHandler(() => publicReader);
         var app = builder.Build();
         app.UseCors();
         app.MapStreaikMcp();
@@ -176,13 +273,15 @@ public sealed class ResourceDecodingTests
         return app;
     }
 
-    private static async Task<JsonElement> RequestAsync(WebApplication app, string endpoint, string method, string? uri = null)
+    private static async Task<JsonElement> RequestAsync(WebApplication app, string endpoint, string method, string? uri = null,
+        int? limit = null, string? cursor = null, string? callerKey = null)
     {
         using var client = app.GetTestClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
         request.Headers.Add("Mcp-Protocol-Version", McpHosting.ProtocolVersion);
         request.Headers.Add("Mcp-Method", method);
         if (uri is not null) request.Headers.Add("Mcp-Name", uri);
+        if (callerKey is not null) request.Headers.TryAddWithoutValidation("Authorization", callerKey);
         request.Headers.Accept.ParseAdd("application/json, text/event-stream");
         var parameters = new Dictionary<string, object>
         {
@@ -193,6 +292,9 @@ public sealed class ResourceDecodingTests
                 ["io.modelcontextprotocol/clientInfo"] = new { name = "Resource decoding tests", version = "1.0.0" },
             },
         };
+        var metadata = (Dictionary<string, object>)parameters["_meta"];
+        if (limit is not null) metadata["limit"] = limit.Value;
+        if (cursor is not null) metadata["cursor"] = cursor;
         if (uri is not null) parameters["uri"] = uri;
         request.Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method, @params = parameters });
         using var response = await client.SendAsync(request);

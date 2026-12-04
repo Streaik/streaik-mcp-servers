@@ -3,9 +3,7 @@ using System.Globalization;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using CsvReader = CsvHelper.CsvReader;
-using CsvHelperException = CsvHelper.CsvHelperException;
-using CsvHelper.Configuration;
+using CsvHelper;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -117,8 +115,6 @@ internal static partial class GraphWorkbooks
         return newRow;
     }));
 
-    private static readonly char[] charArray = [';', ',', '\t', '|'];
-
     [Description("Import a remote CSV (by URL) into a new Excel table on OneDrive/SharePoint. Downloads CSV, fills worksheet, and creates an Excel table.")]
     [McpServerTool(
         Title = "Create Excel table from remote CSV",
@@ -149,31 +145,30 @@ internal static partial class GraphWorkbooks
         return new { TableName = tableName, Address = address }.ToJsonContentBlock(workbookGraphUrl).ToCallToolResult();
     }));
 
-    private static List<string[]> ReadCsv(string text, CancellationToken ct)
+    internal static List<string[]> ReadCsv(string text, CancellationToken ct)
     {
-        using var reader = new StringReader(text);
-        using var csv = new CsvReader(reader, new CsvConfiguration(CultureInfo.InvariantCulture)
+        using var csv = CsvReader.FromText(text, new CsvReaderOptions
         {
-            DetectDelimiter = true, DetectDelimiterValues = [.. charArray.Select(c => c.ToString())],
-            ExceptionMessagesContainRawData = false,
+            HasHeader = false, SeparatorCandidates = ";,\t|",
+            IncludeValuesInExceptions = false,
         });
         try
         {
             if (!csv.Read()) throw new ValidationException("The CSV file is empty.");
-            csv.ReadHeader();
-            var header = csv.HeaderRecord!;
-            if (header.Length is 0 or > 16_384) throw new ValidationException("Invalid number of CSV columns.");
-            var matrix = new List<string[]> { header };
+            var columns = csv.FieldCount;
+            if (columns is 0 or > 16_384) throw new ValidationException("Invalid number of CSV columns.");
+            var matrix = new List<string[]> { Enumerable.Range(0, columns).Select(csv.GetString).ToArray() };
             while (csv.Read())
             {
                 ct.ThrowIfCancellationRequested();
-                if ((long)(matrix.Count + 1) * header.Length > 250_000)
+                if ((long)(matrix.Count + 1) * columns > 250_000)
                     throw new ValidationException("The CSV import exceeds 250,000 cells.");
-                matrix.Add(Enumerable.Range(0, header.Length).Select(index => csv.GetField(index)?.Trim() ?? "").ToArray());
+                if (csv.FieldCount < columns) throw new ValidationException("The CSV file could not be parsed.");
+                matrix.Add(Enumerable.Range(0, columns).Select(index => csv.GetString(index).Trim()).ToArray());
             }
             return matrix;
         }
-        catch (CsvHelperException) { throw new ValidationException("The CSV file could not be parsed."); }
+        catch (CsvFormatException) { throw new ValidationException("The CSV file could not be parsed."); }
     }
 
     [Description("Review the remote CSV import before modifying the workbook.")]

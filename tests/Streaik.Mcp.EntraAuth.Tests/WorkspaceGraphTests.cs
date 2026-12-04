@@ -107,6 +107,44 @@ public sealed partial class BridgeTests
     }
 
     [Fact]
+    public async Task OneDriveSharingLinkReturnsCsvPagesThroughDelegatedGraph()
+    {
+        const string uri = "https://1drv.ms/x/s!example";
+        using var graph = new ToolGraphStub(call =>
+        {
+            Assert.Equal("downstream-token", call.Bearer);
+            Assert.StartsWith("/v1.0/shares/u!", call.Uri.AbsolutePath);
+            Assert.EndsWith("/driveItem", call.Uri.AbsolutePath);
+            return GraphJson(new { id = "item", name = "report.csv", parentReference = new { driveId = "drive" }, file = new { mimeType = "application/octet-stream" } });
+        });
+        using var download = new ToolGraphStub(call =>
+        {
+            Assert.Equal("/v1.0/drives/drive/items/item/content", call.Uri.AbsolutePath);
+            Assert.Equal("downstream-token", call.Bearer);
+            return new(HttpStatusCode.OK) { Content = new StringContent("name,note\nrow,\"one\ntwo\"\n") };
+        });
+        await using var host = await Fixture.StartAsync(graphTools: graph, configureServices: services =>
+            services.AddHttpClient("mcp-graph-files").ConfigurePrimaryHttpMessageHandler(() => download));
+        var token = await GraphToken(host, Drive);
+
+        var first = await ReadPage(new() { ["limit"] = 1 });
+        Assert.Equal("name,note\n", first.GetProperty("text").GetString());
+        var cursor = first.GetProperty("_meta").GetProperty("nextCursor").GetString()!;
+        var last = await ReadPage(new() { ["limit"] = 1, ["cursor"] = cursor });
+        Assert.Equal("row,\"one\ntwo\"\n", last.GetProperty("text").GetString());
+        Assert.False(last.TryGetProperty("_meta", out _));
+        Assert.Equal(2, graph.Calls.Count);
+        Assert.Equal(2, download.Calls.Count);
+
+        async Task<JsonElement> ReadPage(Dictionary<string, object> page)
+        {
+            var rpc = await ReadRpc(await host.McpAsync(Drive, token, "resources/read", uri, new() { ["uri"] = uri, ["_meta"] = page }));
+            Assert.True(rpc.TryGetProperty("result", out var result), rpc.GetRawText());
+            return result.GetProperty("contents")[0];
+        }
+    }
+
+    [Fact]
     public async Task DriveWritesUseDelegationAndNeverSendGraphBearerToDownloads()
     {
         using var upstream = new ToolGraphStub(call =>

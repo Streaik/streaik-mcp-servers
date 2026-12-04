@@ -21,10 +21,9 @@ internal sealed record MicrosoftResourceTarget(Uri Uri, string? Scope, bool Grap
                 return new(uri, $"https://{sharePointTenant}.sharepoint.com/.default");
             if (SharePointNews.TryResolve(uri) is { } news)
                 return new(news.SiteUri, Graph + "/Sites.Read.All", News: news);
-            // Translate SharePoint sharing/file links through Graph; do not send a Graph bearer to the original URL.
-            var share = "u!" + WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(uri.AbsoluteUri));
-            return new(new Uri($"{Graph}/v1.0/shares/{share}/driveItem/content"), Graph + "/Files.ReadWrite", true);
+            return SharedFile(uri);
         }
+        if (host is "1drv.ms" or "onedrive.live.com") return SharedFile(uri);
         if (host.EndsWith(".dynamics.com", StringComparison.Ordinal))
             return new(uri, $"https://{host}/.default");
         if (host is "api.applicationinsights.io" or "api.applicationinsights.azure.com")
@@ -60,6 +59,13 @@ internal sealed record MicrosoftResourceTarget(Uri Uri, string? Scope, bool Grap
     }
 
     internal static bool CanDownload(Uri uri, string? tenant) => IsTenantSharePoint(uri.IdnHost, tenant) || uri.IdnHost == "reports.office.com";
+
+    // Sharing links are resolved at Graph; never send a Graph bearer to the original URL.
+    private static MicrosoftResourceTarget SharedFile(Uri uri)
+    {
+        var share = "u!" + WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(uri.AbsoluteUri));
+        return new(new Uri($"{Graph}/v1.0/shares/{share}/driveItem/content"), Graph + "/Files.ReadWrite", true);
+    }
 
     private static bool IsTenantSharePoint(string host, string? tenant) => !string.IsNullOrWhiteSpace(tenant) &&
         (host == $"{tenant}.sharepoint.com" || host == $"{tenant}-my.sharepoint.com");

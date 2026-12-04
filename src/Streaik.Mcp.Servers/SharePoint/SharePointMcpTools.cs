@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers.MicrosoftGraph;
 
 namespace Streaik.Mcp.Servers.SharePoint;
@@ -92,8 +93,10 @@ public static class SharePointMcpTools
             if (response.StatusCode == HttpStatusCode.NotFound)
                 throw new McpProtocolException("SharePoint could not find this resource.", McpErrorCode.ResourceNotFound);
             response.EnsureSuccessStatusCode();
+            if (PublicWebResources.CsvMediaType(response.Content.Headers, new Uri(input)) is { } csvMime)
+                return new() { Contents = [BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, csvMime)] };
             ResourceContents content = binary
-                ? BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, mimeType)
+                ? BlobResourceContents.FromBytes(await response.Content.ReadAsByteArrayAsync(ct), input, response.Content.Headers.ContentType?.ToString() ?? mimeType)
                 : new TextResourceContents { Uri = input, MimeType = mimeType, Text = await response.Content.ReadAsStringAsync(ct) };
             return new() { Contents = [content] };
         }
@@ -101,6 +104,19 @@ public static class SharePointMcpTools
         catch (HttpRequestException ex) { throw new McpProtocolException(HttpError(ex), McpErrorCode.InternalError); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         { throw new McpProtocolException("SharePoint did not respond before the resource read timed out.", McpErrorCode.InternalError); }
+    }
+
+    public static ValueTask<ReadResourceResult> ReadFileLinkAsync(IServiceProvider services, Uri uri, string input, CancellationToken ct)
+    {
+        // Convert a direct file path into a GET on the same tenant. The classic server does not gain arbitrary REST access.
+        var path = Uri.UnescapeDataString(uri.AbsolutePath);
+        if (uri.Query.Length != 0 || !SafeSitePath(uri) || !Path.HasExtension(path))
+            throw new McpProtocolException("Use a direct SharePoint file URL or one of this server's REST resource templates.", McpErrorCode.ResourceNotFound);
+        var parts = uri.AbsolutePath.Trim('/').Split('/');
+        var site = parts is ["sites" or "teams" or "personal", _, _, ..] ? $"/{parts[0]}/{parts[1]}" : "";
+        var argument = Uri.EscapeDataString($"'{path.Replace("'", "''", StringComparison.Ordinal)}'");
+        var endpoint = new Uri($"{uri.GetLeftPart(UriPartial.Authority)}{site}/_api/web/GetFileByServerRelativePath(decodedurl=@file)/$value?@file={argument}");
+        return ReadResourceAsync(services, endpoint, input, "application/octet-stream", ct);
     }
 
     internal static async Task<CallToolResult> RunAsync(Func<Task<object>> execute, CancellationToken ct)

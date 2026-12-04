@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers;
 using Streaik.Mcp.Servers.MicrosoftGraph;
 using Streaik.Mcp.Servers.SharePoint;
@@ -49,8 +50,10 @@ internal sealed class GraphMcp
         {
             session.Handlers.ListResourcesHandler = (_, _) => ValueTask.FromResult(_resources);
             session.Handlers.ListResourceTemplatesHandler = (_, _) => ValueTask.FromResult(_templates);
-            session.Handlers.ReadResourceHandler = ReadAsync;
         }
+        session.Handlers.ReadResourceHandler = ReadAsync;
+        PublicWebResources.ConfigureFallback(session, uri => uri.IdnHost == "graph.microsoft.com" ||
+            PublicWebResources.IsWorkspaceHost(uri.IdnHost) || uri.IdnHost is "teams.microsoft.com" or "outlook.office.com" or "outlook.office365.com");
         if (_prompts.Count == 0) return;
         session.Handlers.ListPromptsHandler = (_, _) => ValueTask.FromResult(new ListPromptsResult { Prompts = _prompts.Select(item => item.Template).ToArray() });
         session.Handlers.GetPromptHandler = (request, _) => ValueTask.FromResult(GetPrompt(request.Params!));
@@ -61,10 +64,11 @@ internal sealed class GraphMcp
         var input = request.Params?.Uri ?? "";
         if (SharePointMcpTools.IsClassicServer(_entry.Id))
         {
-            if (!SharePointMcpTools.TryUri(input, out var sharePointUri) ||
-                _sharePointResources.FirstOrDefault(resource => resource.Matches(sharePointUri)) is not { } sharePointMatch)
+            if (!SharePointMcpTools.TryUri(input, out var sharePointUri))
                 throw new McpProtocolException("Resource not found in this MCP catalog.", McpErrorCode.ResourceNotFound);
-            return await SharePointMcpTools.ReadResourceAsync(request.Services!, sharePointUri, input, sharePointMatch.MimeType, ct);
+            if (_sharePointResources.FirstOrDefault(resource => resource.Matches(sharePointUri)) is { } sharePointMatch)
+                return await SharePointMcpTools.ReadResourceAsync(request.Services!, sharePointUri, input, sharePointMatch.MimeType, ct);
+            return await SharePointMcpTools.ReadFileLinkAsync(request.Services!, sharePointUri, input, ct);
         }
         if (!GraphResource.TryGraphUri(input, out var uri) || _graphResources.FirstOrDefault(resource => resource.Matches(uri)) is not { } match ||
             _entry.Id == "sharepoint" && uri.AbsolutePath.EndsWith("/contentTypes", StringComparison.Ordinal))

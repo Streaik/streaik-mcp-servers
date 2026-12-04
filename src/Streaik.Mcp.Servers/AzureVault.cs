@@ -98,6 +98,8 @@ public static partial class AzureVault
     private static bool IsVault(Uri uri) => uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
         uri.Fragment.Length == 0 && VaultHost().IsMatch(uri.IdnHost) && !uri.OriginalString.Contains('\\');
 
+    internal static bool OwnsResource(Uri uri) => uri.AbsoluteUri == Learn || IsVault(uri);
+
     private static string Segment(string value) => SafeSegment().IsMatch(value) ? value : throw new ValidationException("Invalid Key Vault name or version.");
 
     private static async Task<JsonObject> SendAsync(IServiceProvider services, HttpMethod method, Uri uri, JsonObject? body,

@@ -110,17 +110,32 @@ public sealed partial class BridgeTests
     public async Task CustomEditorsPublishFrozenVersionsAtOneStableUrlAndReadsUseTheExactDynamicsAudience()
     {
         const string dynamics = "https://contoso.crm4.dynamics.com/api/data/v9.2/accounts";
+        const string sharePoint = "https://contoso.sharepoint.com/sites/project/Shared%20Documents/report.csv";
+        const string publicCsv = "https://files.example.test/report.csv";
         var store = new MemoryCustomStore();
         var upstreamCalls = 0;
         using var upstream = new ToolGraphStub(request =>
         {
             upstreamCalls++;
             Assert.Equal("GET", request.Method);
-            Assert.Equal(dynamics, request.Uri.AbsoluteUri);
+            if (request.Uri.AbsoluteUri == publicCsv)
+            {
+                Assert.Null(request.Bearer);
+                return new(HttpStatusCode.OK) { Content = new StringContent("name,note\nrow,\"one\ntwo\"", System.Text.Encoding.UTF8, "text/csv") };
+            }
             Assert.Equal("downstream-token", request.Bearer);
+            if (request.Uri.Host == "graph.microsoft.com")
+            {
+                Assert.StartsWith("/v1.0/shares/u!", request.Uri.AbsolutePath);
+                Assert.EndsWith("/driveItem/content", request.Uri.AbsolutePath);
+                return new(HttpStatusCode.OK) { Content = new StringContent("file,status\nreport,ok", System.Text.Encoding.UTF8, "text/csv") };
+            }
+            Assert.StartsWith(dynamics, request.Uri.AbsoluteUri);
+            if (request.Uri.AbsolutePath.EndsWith("/denied", StringComparison.Ordinal)) return new(HttpStatusCode.Forbidden);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"value\":[]}", System.Text.Encoding.UTF8, "application/json") };
         });
-        await using var host = await Fixture.StartAsync(overrides: new() { ["ConnectionStrings:CustomMcp"] = "UseDevelopmentStorage=true" },
+        await using var host = await Fixture.StartAsync(overrides: new() { ["ConnectionStrings:CustomMcp"] = "UseDevelopmentStorage=true",
+            ["Mcp:OAuth:Profiles:default:SharePointTenantName"] = "contoso" },
             customStore: store, customReads: upstream);
         var editor = Base + CustomHosting.ContentEditor;
         var security = Base + CustomHosting.SecurityEditor;
@@ -181,14 +196,24 @@ public sealed partial class BridgeTests
         Assert.Contains("value", read.GetProperty("result").GetRawText());
         Assert.Equal("https://contoso.crm4.dynamics.com/.default", host.Entra.LastForm["scope"].ToString());
         Assert.Equal(1, upstreamCalls);
-        var unlisted = dynamics + "/example";
-        Assert.True((await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", unlisted, new() { ["uri"] = unlisted }))).TryGetProperty("error", out _));
-        Assert.Equal(1, upstreamCalls);
+        var listedResources = (await ReadRpc(await host.McpAsync(release, releaseToken, "resources/list"))).GetProperty("result").GetProperty("resources");
+        Assert.Equal(dynamics, Assert.Single(listedResources.EnumerateArray()).GetProperty("uri").GetString());
+        var workspace = await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", sharePoint, new() { ["uri"] = sharePoint }));
+        Assert.Contains("report,ok", workspace.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString());
+        Assert.Equal("https://graph.microsoft.com/Files.ReadWrite", host.Entra.LastForm["scope"].ToString());
+        var publicPage = await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", publicCsv,
+            new() { ["uri"] = publicCsv, ["_meta"] = new Dictionary<string, object> { ["limit"] = 1 } }));
+        var page = publicPage.GetProperty("result").GetProperty("contents")[0];
+        Assert.Equal("name,note\n", page.GetProperty("text").GetString());
+        Assert.Equal("csv:1", page.GetProperty("_meta").GetProperty("nextCursor").GetString());
+        var deniedUri = dynamics + "/denied";
+        Assert.True((await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", deniedUri, new() { ["uri"] = deniedUri }))).TryGetProperty("error", out _));
+        Assert.Equal(4, upstreamCalls);
 
         host.Entra.DenyObo = true;
         var consent = await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", dynamics, new() { ["uri"] = dynamics }));
         Assert.Contains("delegated access", consent.GetProperty("error").GetRawText());
-        Assert.Equal(1, upstreamCalls);
+        Assert.Equal(4, upstreamCalls);
 
         var publishedState = await Tool(editor, editorialToken, "get_custom_mcp_draft", new { id = name });
         var forked = await Tool(editor, editorialToken, "fork_custom_mcp_version", new { id = name, fromVersion = "1.0.0", version = "1.1.0", etag = ETag(publishedState) });
@@ -256,8 +281,8 @@ public sealed partial class BridgeTests
         Assert.False(CustomResourceUris.Matches(template, new("https://contoso.crm.dynamics.com/api/data/v9.2/contacts")));
         Assert.False(CustomResourceUris.Matches(template, new("https://another.crm.dynamics.com/api/data/v9.2/accounts?top=5")));
         Assert.False(CustomResourceUris.IsSupported("https://{tenant}.sharepoint.com/library", true));
-        Assert.False(CustomWebResources.IsPublic(IPAddress.Parse("169.254.169.254")));
-        Assert.False(CustomWebResources.IsPublic(IPAddress.Parse("::ffff:10.4.8.1")));
+        Assert.False(Streaik.Mcp.Hosting.PublicWebResources.IsPublic(IPAddress.Parse("169.254.169.254")));
+        Assert.False(Streaik.Mcp.Hosting.PublicWebResources.IsPublic(IPAddress.Parse("::ffff:10.4.8.1")));
         Assert.Throws<McpProtocolException>(() => MicrosoftResourceTarget.Resolve(new("https://outside.sharepoint.com/_api/web"), "northwind"));
     }
 

@@ -38,6 +38,13 @@ public sealed partial class BridgeTests
         Assert.Equal(new Uri(file), Assert.Single(classic.Calls).Uri);
         Assert.Equal("https://contoso.sharepoint.com/.default", host.Entra.LastForm["scope"].ToString());
         Assert.Equal(0, host.Graph.Calls);
+
+        var unlisted = ClassicSite + "/Shared%20Documents/report.pdf";
+        var result = (await Read(unlisted)).GetProperty("result").GetProperty("contents")[0];
+        Assert.Equal(unlisted, result.GetProperty("uri").GetString());
+        Assert.Equal("AQID", result.GetProperty("blob").GetString());
+        Assert.Equal("/sites/project/_api/web/GetFileByServerRelativePath(decodedurl=@file)/$value", classic.Calls.Last().Uri.AbsolutePath);
+        Assert.Equal("downstream-token", classic.Calls.Last().Bearer);
     }
 
     [Fact]

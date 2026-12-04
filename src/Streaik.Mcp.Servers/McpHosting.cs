@@ -48,12 +48,12 @@ public static class McpHosting
         [OmgevingswetClient.PlansServer] = new(_ => LocalToolSupport.CreateTools(typeof(RuimtelijkePlannenTools)),
             OmgevingswetClient.PlansServer, OmgevingswetClient.PlansApi.Host, HeaderOnly: true,
             ReadResource: (request, ct) => OmgevingswetClient.ReadResourceAsync(OmgevingswetClient.PlansServer, request, ct)),
-        ["european-central-bank"] = new(ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EcbApi)),
+        ["european-central-bank"] = new(ProviderHost: PublicDataResources.EcbApi.IdnHost, ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EcbApi)),
         [PublicDataResources.EpOnlineServer] = new(Provider: PublicDataResources.EpOnlineServer,
             ProviderHost: PublicDataResources.EpOnlineApi.Host, HeaderOnly: true,
             ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EpOnlineApi, PublicDataResources.EpOnlineServer)),
-        ["tweede-kamer"] = new(ReadResource: PublicDataResources.ReadFrom(PublicDataResources.TweedeKamerApi)),
-        ["stedin-eklok"] = new(ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EKlokApi)),
+        ["tweede-kamer"] = new(ProviderHost: PublicDataResources.TweedeKamerApi.IdnHost, ReadResource: PublicDataResources.ReadFrom(PublicDataResources.TweedeKamerApi)),
+        ["stedin-eklok"] = new(ProviderHost: PublicDataResources.EKlokApi.IdnHost, ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EKlokApi)),
     };
 
     private static readonly ServerEntry[] Servers = McpCatalog.Servers.Values.Where(entry => entry.Obo is null || Implementations.ContainsKey(entry.Id))
@@ -125,6 +125,7 @@ public static class McpHosting
             })
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).RedactLoggedHeaders(_ => true);
         ResourceContentDecoding.AddServices(services);
+        PublicWebResources.AddServices(services);
         services.AddStreaikMcpTransport()
             .WithRequestFilters(filters => filters.AddReadResourceFilter(ResourceContentDecoding.Filter));
 
@@ -171,6 +172,8 @@ public static class McpHosting
                     server.Prompts.Configure(session.Handlers);
                     server.Resources?.Configure(session.Handlers);
                 }
+                PublicWebResources.ConfigureFallback(session, uri => uri.IdnHost == server.Implementation.ProviderHost ||
+                    server.Resources?.Advertises(uri.AbsoluteUri) == true || id == AzureVault.ServerId && AzureVault.OwnsResource(uri));
             }, configureRoute).WithMetadata(new ProviderEndpoint(server.Credentials, managed));
             configureServer?.Invoke(id, endpoint);
         }

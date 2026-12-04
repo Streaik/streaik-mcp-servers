@@ -156,7 +156,9 @@ internal sealed class GraphWorkspaceContent(GraphToolSession session, DelegatedF
         if (parts is ["", _, "drives", var drive, "items", var item, "content"] && uri.Query.Length == 0)
         {
             var details = await GetJsonAsync(uri.AbsolutePath[..^"/content".Length], ct);
-            return (Value(Property(details, "file"), "mimeType") ?? "application/octet-stream",
+            var mime = Value(details, "name")?.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) == true ? "text/csv"
+                : Value(Property(details, "file"), "mimeType") ?? "application/octet-stream";
+            return (mime,
                 await files.DownloadDriveFileAsync(Uri.UnescapeDataString(drive), Uri.UnescapeDataString(item), await session.GetTokenAsync(ct), ct, Limit));
         }
         using var response = await (await session.GetHttpAsync(ct)).GetAsync(uri, ct);

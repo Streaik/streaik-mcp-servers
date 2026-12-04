@@ -16,6 +16,10 @@ public readonly record struct ResourceReadPage(string? Cursor, int? Limit)
 
     public bool IsRequested => Cursor is not null || Limit is not null;
 
+    public static bool IsCsv(string? mime) => MediaTypeHeaderValue.TryParse(mime, out var type) &&
+        type.MediaType?.ToLowerInvariant() is { } mediaType &&
+        (mediaType is "text/csv" or "application/csv" || mediaType.EndsWith("+csv", StringComparison.Ordinal));
+
     public static ResourceReadPage FromMetadata(JsonObject? metadata)
     {
         string? cursor = null;

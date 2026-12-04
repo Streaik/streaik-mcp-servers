@@ -48,7 +48,7 @@ public sealed class PublicDataResourceTests
         var prompts = await RpcAsync(client, EpOnline, "prompts/list");
         Assert.Equal(4, prompts.GetProperty("result").GetProperty("prompts").GetArrayLength());
 
-        foreach (var (uri, key) in new[] { (Download, (string?)null), (Download, "Bearer wrong-format"), ("https://api.eklok.nl/feed", "caller-key") })
+        foreach (var (uri, key) in new[] { (Download, (string?)null), (Download, "Bearer wrong-format"), ("https://public.ep-online.nl/outside-api", "caller-key") })
         {
             var rejected = await RpcAsync(client, EpOnline, "resources/read", uri, key);
             Assert.Equal(-32602, rejected.GetProperty("error").GetProperty("code").GetInt32());

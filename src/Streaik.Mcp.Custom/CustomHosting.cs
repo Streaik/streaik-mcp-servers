@@ -133,7 +133,6 @@ public static class CustomHosting
             handlers.ListPromptsHandler = (_, _) => ValueTask.FromResult(new ListPromptsResult { Prompts = definition.Prompts.Select(item => item.Template).ToArray() });
             handlers.GetPromptHandler = (request, _) => ValueTask.FromResult(Render(definition, request.Params!));
         }
-        if (definition.Resources.Length == 0 && definition.ResourceTemplates.Length == 0) return;
         handlers.ListResourcesHandler = (_, _) => ValueTask.FromResult(new ListResourcesResult { Resources = definition.Resources });
         handlers.ListResourceTemplatesHandler = (_, _) => ValueTask.FromResult(new ListResourceTemplatesResult { ResourceTemplates = definition.ResourceTemplates });
         handlers.ReadResourceHandler = (request, ct) =>
@@ -142,7 +141,6 @@ public static class CustomHosting
             if (!CustomResourceUris.TryHttps(input, out var uri)) throw NotFound();
             var exact = Array.Find(definition.Resources, item => item.Uri == input);
             var template = exact is null ? Array.Find(definition.ResourceTemplates, item => CustomResourceUris.Matches(item.UriTemplate, uri)) : null;
-            if (exact is null && template is null) throw NotFound();
             var page = ResourceReadPage.FromMetadata(request.Params!.Meta);
             return request.Services!.GetRequiredService<ICustomMcpResourceReader>().ReadAsync(uri, input!, exact?.MimeType ?? template?.MimeType, page, ct);
         };

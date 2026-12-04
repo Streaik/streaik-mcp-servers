@@ -34,8 +34,10 @@ internal sealed class ResourceContentDecoding(IEnumerable<IContentDecoder> decod
     internal static McpRequestHandler<ReadResourceRequestParams, ReadResourceResult> Filter(
         McpRequestHandler<ReadResourceRequestParams, ReadResourceResult> next) => async (request, ct) =>
     {
+        var page = ResourceReadPage.FromMetadata(request.Params?.Meta);
         var result = await next(request, ct);
-        return await request.Services!.GetRequiredService<ResourceContentDecoding>().DecodeAsync(result, ct);
+        var decoding = request.Services!.GetRequiredService<ResourceContentDecoding>();
+        return await CsvResourcePaging.TryApplyAsync(result, page, ct) ?? await decoding.DecodeAsync(result, ct);
     };
 
     internal async ValueTask<ReadResourceResult> DecodeAsync(ReadResourceResult result, CancellationToken ct)
