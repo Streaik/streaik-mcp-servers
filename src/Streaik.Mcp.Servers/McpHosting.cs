@@ -51,9 +51,23 @@ public static class McpHosting
         ["european-central-bank"] = new(ProviderHost: PublicDataResources.EcbApi.IdnHost, ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EcbApi)),
         [PublicDataResources.EpOnlineServer] = new(Provider: PublicDataResources.EpOnlineServer,
             ProviderHost: PublicDataResources.EpOnlineApi.Host, HeaderOnly: true,
-            ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EpOnlineApi, PublicDataResources.EpOnlineServer)),
+            ReadResource: PublicDataResources.ReadApis([PublicDataResources.EpOnlineApi], new(PublicDataResources.EpOnlineServer,
+                "Supply your raw EP Online API key in the Authorization header, without a Bearer prefix.", "Authorization"))),
         ["tweede-kamer"] = new(ProviderHost: PublicDataResources.TweedeKamerApi.IdnHost, ReadResource: PublicDataResources.ReadFrom(PublicDataResources.TweedeKamerApi)),
         ["stedin-eklok"] = new(ProviderHost: PublicDataResources.EKlokApi.IdnHost, ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EKlokApi)),
+        ["basisregistratie-adressen-gebouwen"] = ResourceServer("api.bag.kadaster.nl", ["/lvbag/individuelebevragingen/v2/"],
+            new("basisregistratie-adressen-gebouwen", "Supply your BAG API key in the X-Api-Key header.", "X-Api-Key", AcceptCrs: "epsg:28992")),
+        ["centraal-bureau-statistiek"] = ResourceServer("datasets.cbs.nl", ["/odata/v1/"]),
+        ["dienst-uitvoering-onderwijs"] = ResourceServer("onderwijsdata.duo.nl", ["/api/3/action/datastore_search"]),
+        ["luchtmeetnet"] = ResourceServer("api.luchtmeetnet.nl", ["/open_api/"]),
+        ["pdok"] = ResourceServer("service.pdok.nl", ["/lv/bag/wms/v2_0", "/kadaster/bestuurlijkegebieden/wms/v1_0",
+            "/kadaster/kadastralekaart/wms/v5_0", "/brt/top10nl/wms/v1_0"]),
+        ["pexels"] = ResourceServer("api.pexels.com", ["/v1/", "/videos/"],
+            new("pexels", "Supply your raw Pexels API key in the Authorization header, without a Bearer prefix.", "Authorization")),
+        ["pixabay"] = ResourceServer("pixabay.com", ["/api/", "/api/videos/"],
+            new("pixabay", "Supply your Pixabay API key in the X-Pixabay-Api-Key header.", PixabayQuery: true)),
+        ["unsplash"] = ResourceServer("api.unsplash.com", ["/search/", "/stats/", "/topics", "/topics/"],
+            new("unsplash", "Supply your Unsplash access key as Authorization: Client-ID <access key>.", "Authorization", "Client-ID")),
     };
 
     private static readonly ServerEntry[] Servers = McpCatalog.Servers.Values.Where(entry => !entry.Simplicate && (entry.Obo is null || Implementations.ContainsKey(entry.Id)))
@@ -124,6 +138,19 @@ public static class McpHosting
                 c.MaxResponseContentBufferSize = 32 * 1024 * 1024;
             })
             .ConfigurePrimaryHttpMessageHandler(ProviderHandler).RedactLoggedHeaders(_ => true);
+        services.AddHttpClient(PublicDataResources.PixabayClientName, c =>
+            {
+                c.Timeout = TimeSpan.FromSeconds(30);
+                c.MaxResponseContentBufferSize = 32 * 1024 * 1024;
+            })
+            .RemoveAllLoggers().AddHttpMessageHandler(() => new PublicDataResources.PixabayQueryHandler())
+            .ConfigurePrimaryHttpMessageHandler(() =>
+            {
+                // This client sends a query secret. Skip HttpClientFactory logging and the runtime HTTP activity handler.
+                var handler = PublicWebResources.CreateHandler();
+                handler.ActivityHeadersPropagator = null;
+                return handler;
+            });
         ResourceContentDecoding.AddServices(services);
         PublicWebResources.AddServices(services);
         services.AddStreaikMcpTransport()
@@ -172,8 +199,9 @@ public static class McpHosting
                     server.Prompts.Configure(session.Handlers);
                     server.Resources?.Configure(session.Handlers);
                 }
-                PublicWebResources.ConfigureFallback(session, uri => uri.IdnHost == server.Implementation.ProviderHost ||
-                    server.Resources?.Advertises(uri.AbsoluteUri) == true || id == AzureVault.ServerId && AzureVault.OwnsResource(uri));
+                if (server.Implementation.PublicWebFallback)
+                    PublicWebResources.ConfigureFallback(session, uri => uri.IdnHost == server.Implementation.ProviderHost ||
+                        server.Resources?.Advertises(uri.AbsoluteUri) == true || id == AzureVault.ServerId && AzureVault.OwnsResource(uri));
             }, configureRoute).WithMetadata(new ProviderEndpoint(server.Credentials, managed));
             configureServer?.Invoke(id, endpoint);
         }
@@ -240,6 +268,11 @@ public static class McpHosting
     private static ServerDefinition AnthropicServer(string resource, Type tools) => new(_ => LocalToolSupport.CreateTools(tools),
         "anthropic", AnthropicApi.Host, ReadResource: AnthropicResources.Reader(resource));
 
+    private static ServerDefinition ResourceServer(string host, string[] paths, PublicDataResources.ApiKey? key = null)
+        => new(Provider: key?.Provider, ProviderHost: host, HeaderOnly: key is not null,
+            ReadResource: PublicDataResources.ReadApis(paths.Select(path => new Uri($"https://{host}{path}")).ToArray(), key),
+            PublicWebFallback: key?.PixabayQuery != true);
+
     private sealed class RequestCredentials(IHttpContextAccessor accessor, McpProviderAccess access) : IProviderCredentials
     {
         public string? GetApiKey(string providerId)
@@ -259,7 +292,8 @@ public static class McpHosting
 
     private sealed record ServerDefinition(Func<bool, McpServerPrimitiveCollection<McpServerTool>>? CreateTools = null, string? Provider = null, string? ProviderHost = null,
         McpRequestHandler<CompleteRequestParams, CompleteResult>? Complete = null, bool HeaderOnly = false,
-        McpRequestHandler<ReadResourceRequestParams, ReadResourceResult>? ReadResource = null, bool DelegatedOnly = false, string? CentralHeader = null);
+        McpRequestHandler<ReadResourceRequestParams, ReadResourceResult>? ReadResource = null, bool DelegatedOnly = false, string? CentralHeader = null,
+        bool PublicWebFallback = true);
 
     private sealed record ProviderEndpoint(ProviderBinding? Binding, bool Managed);
 
