@@ -3,6 +3,7 @@ using Azure.Security.KeyVault.Secrets;
 using Streaik.Mcp.EntraAuth;
 using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers;
+using Streaik.Mcp.Servers.Simplicate;
 using Streaik.Telemetry;
 using Streaik.Telemetry.SqlServer;
 
@@ -33,7 +34,15 @@ else if (secretNames.Values.Any(name => !string.IsNullOrWhiteSpace(name)))
     throw new InvalidOperationException("KeyVault:VaultUri is required when provider secrets are configured.");
 
 var access = McpHosting.ResolveProviderAccess(configuration);
-var bridge = EntraProfiles.Read(configuration, access);
+var simplicate = SimplicateOptions.Read(configuration);
+var bridge = EntraProfiles.Read(configuration, access, simplicate is not null);
+if (simplicate is not null)
+{
+    if (bridge is null) throw new InvalidOperationException("Simplicate requires MCP Entra OAuth configuration on this host.");
+    builder.Services.AddSimplicate(simplicate);
+    builder.Services.AddSimplicateCors(configuration);
+    SimplicateVault.AddSimplicateVault(builder.Services, configuration, bridge.Profiles["default"]);
+}
 if (!string.IsNullOrWhiteSpace(configuration.GetConnectionString("CustomMcp")) && bridge is null)
     throw new InvalidOperationException("Custom MCP storage requires the existing MCP Entra OAuth configuration.");
 if (bridge is not null)
@@ -52,7 +61,7 @@ if (bridge is not null)
 {
     app.UseAuthentication();
     app.UseAuthorization();
-    app.MapMcpOAuth(bridge);
+    app.MapMcpOAuth(bridge, simplicate);
 }
 else app.MapStreaikMcp();
 app.MapStreaikMcpAccessMetadata(graphObo: bridge is not null);

@@ -46,7 +46,7 @@ internal sealed class EntraProfiles
         PublicClients = publicClients;
     }
 
-    internal static EntraProfiles? Read(IConfiguration configuration, McpProviderAccess access)
+    internal static EntraProfiles? Read(IConfiguration configuration, McpProviderAccess access, bool simplicate = false)
     {
         var bridge = configuration.GetSection("Mcp:OAuth");
         var profilesSection = bridge.GetSection("Profiles");
@@ -91,9 +91,12 @@ internal sealed class EntraProfiles
             publicClients.Add(section.Key, redirects.ToHashSet(StringComparer.Ordinal));
         }
 
-        var servers = McpCatalog.Servers.Where(pair => pair.Value.Obo is not null || access.IsManaged(pair.Key)).ToDictionary(pair => pair.Key, pair =>
+        var servers = McpCatalog.Servers.Where(pair => pair.Value.Simplicate ? simplicate : pair.Value.Obo is not null || access.IsManaged(pair.Key)).ToDictionary(pair => pair.Key, pair =>
         {
             var (id, entry) = pair;
+            var profile = profiles[assignments.GetValueOrDefault(id) ?? "default"];
+            if (entry.Simplicate && profile.TenantId != profiles["default"].TenantId)
+                throw Invalid($"{serverSection.Path}:{id} must use the Simplicate vault tenant");
             if (entry.Obo is { } obo && (obo.Count != 1 || (id == AzureVault.ServerId
                 ? !obo.TryGetValue(AzureVault.ScopeTarget, out var vaultScope) || vaultScope != AzureVault.Scope
                 : SharePointMcpTools.IsClassicServer(id)
@@ -101,11 +104,11 @@ internal sealed class EntraProfiles
                 : !obo.TryGetValue(GraphReads.Target, out var scopes) || !IsDownstreamScopeSet(scopes, GraphReads.Origin + "/"))))
                 throw Invalid($"MCP catalog OBO scopes for '{id}'");
             // Shares resolution requires Files.ReadWrite even for input. Image outputs go to the signed-in user's drive.
-            var scopesForResource = entry.Obo ?? new Dictionary<string, string>(StringComparer.Ordinal)
+            var scopesForResource = entry.Simplicate ? entry.Obo : entry.Obo ?? new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [GraphReads.Target] = GraphReads.Origin + "/Files.ReadWrite",
             };
-            return new McpResource(profiles[assignments.GetValueOrDefault(id) ?? "default"], baseUri.AbsoluteUri.TrimEnd('/') + entry.CanonicalPath,
+            return new McpResource(profile, baseUri.AbsoluteUri.TrimEnd('/') + entry.CanonicalPath,
                 baseUri.GetLeftPart(UriPartial.Authority) + ResourceMetadata + baseUri.AbsolutePath.TrimEnd('/') + entry.CanonicalPath, scopesForResource);
         }, StringComparer.Ordinal);
         return new EntraProfiles(baseUri, profiles, servers, publicClients)

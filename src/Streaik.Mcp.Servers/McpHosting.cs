@@ -56,7 +56,7 @@ public static class McpHosting
         ["stedin-eklok"] = new(ProviderHost: PublicDataResources.EKlokApi.IdnHost, ReadResource: PublicDataResources.ReadFrom(PublicDataResources.EKlokApi)),
     };
 
-    private static readonly ServerEntry[] Servers = McpCatalog.Servers.Values.Where(entry => entry.Obo is null || Implementations.ContainsKey(entry.Id))
+    private static readonly ServerEntry[] Servers = McpCatalog.Servers.Values.Where(entry => !entry.Simplicate && (entry.Obo is null || Implementations.ContainsKey(entry.Id)))
         .Select(entry =>
         {
             if (!Implementations.TryGetValue(entry.Id, out var implementation))

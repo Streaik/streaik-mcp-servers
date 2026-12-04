@@ -9,6 +9,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Primitives;
 using Streaik.Mcp.Servers;
 using Streaik.Mcp.Servers.MicrosoftGraph;
+using Streaik.Mcp.Servers.Simplicate;
 
 namespace Streaik.Mcp.EntraAuth;
 
@@ -42,7 +43,7 @@ internal static class McpOAuth
         services.AddAuthorizationBuilder().AddPolicy(Policy, policy => policy.AddAuthenticationSchemes(McpBearerHandler.SchemeName).RequireAuthenticatedUser());
     }
 
-    internal static void MapMcpOAuth(this WebApplication app, EntraProfiles settings)
+    internal static void MapMcpOAuth(this WebApplication app, EntraProfiles settings, SimplicateOptions? simplicate = null)
     {
         void BindResource(string path, IEndpointConventionBuilder endpoint)
         {
@@ -50,6 +51,7 @@ internal static class McpOAuth
         }
 
         app.MapStreaikMcp(Policy, configureServer: null, configureRoute: BindResource);
+        if (simplicate is not null) app.MapSimplicate(simplicate, Policy, BindResource);
         foreach (var id in settings.Servers.Keys)
             if (GraphMcp.Find(id) is { } graph)
                 app.MapProtectedStreaikMcp(id, Policy, graph.Configure, BindResource);

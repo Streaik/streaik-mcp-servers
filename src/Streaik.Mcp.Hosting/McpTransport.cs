@@ -64,6 +64,15 @@ public static class McpTransport
         Action<McpServerOptions> configureSession, string? authorizationPolicy = null, string? corsPolicy = null) =>
         MapTransport(app, path, server, configureSession, authorizationPolicy, corsPolicy);
 
+    /// <summary>Maps a fixed upstream transport, without imposing the local SDK's protocol version.</summary>
+    public static IEndpointConventionBuilder MapStreaikMcpRelay(this WebApplication app, string path, JsonElement server,
+        RequestDelegate relay, string? authorizationPolicy, string corsPolicy)
+    {
+        var endpoint = app.MapMethods(path, ["POST", "GET", "DELETE"], relay)
+            .WithMetadata(new McpDiscovery.Export(path, server.Clone(), authorizationPolicy)).RequireCors(corsPolicy);
+        return authorizationPolicy is null ? endpoint.AllowAnonymous() : endpoint.RequireAuthorization(authorizationPolicy);
+    }
+
     public static IEndpointConventionBuilder MapStreaikMcpTransport(this WebApplication app, string path,
         Func<HttpContext, McpServerOptions, CancellationToken, Task> configureSession, string authorizationPolicy, string? corsPolicy = null)
     {

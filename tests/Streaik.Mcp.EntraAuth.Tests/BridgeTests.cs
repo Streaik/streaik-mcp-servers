@@ -16,6 +16,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers;
+using Streaik.Mcp.Servers.Simplicate;
 
 namespace Streaik.Mcp.EntraAuth.Tests;
 
@@ -427,6 +428,12 @@ public sealed partial class BridgeTests
             if (directV1) config["Mcp:OAuth:Profiles:default:DirectBearerClients:0"] = Spa;
             if (bridge) builder.Configuration.AddInMemoryCollection(config);
             if (overrides is not null) builder.Configuration.AddInMemoryCollection(overrides);
+            var simplicate = SimplicateOptions.Read(builder.Configuration);
+            if (simplicate is not null)
+            {
+                builder.Services.AddSimplicate(simplicate);
+                builder.Services.AddSimplicateCors(builder.Configuration);
+            }
             var access = McpHosting.ResolveProviderAccess(builder.Configuration, headerAuth);
             builder.Services.AddStreaikMcp(builder.Configuration, access);
             configureServices?.Invoke(builder.Services);
@@ -435,6 +442,7 @@ public sealed partial class BridgeTests
                 var header = builder.Build();
                 header.UseCors();
                 header.MapStreaikMcp();
+                if (simplicate is not null) header.MapSimplicate(simplicate);
                 header.MapStreaikMcpAccessMetadata(graphObo: false);
                 header.MapStreaikMcpDiscovery();
                 await header.StartAsync();
@@ -442,7 +450,7 @@ public sealed partial class BridgeTests
                 { BaseAddress = new Uri(header.Urls.Single()) }, entra, downstream);
             }
 
-            var settings = EntraProfiles.Read(builder.Configuration, access)!;
+            var settings = EntraProfiles.Read(builder.Configuration, access, simplicate is not null)!;
             builder.Services.AddMcpOAuth(settings);
             if (settings.CustomEnabled)
             {
@@ -468,7 +476,7 @@ public sealed partial class BridgeTests
             app.UseCors();
             app.UseAuthentication();
             app.UseAuthorization();
-            app.MapMcpOAuth(settings);
+            app.MapMcpOAuth(settings, simplicate);
             app.MapStreaikMcpAccessMetadata(graphObo: true);
             app.MapStreaikMcpDiscovery(McpOAuth.Policy);
             if (settings.Servers.TryGetValue("google-images", out var images))
