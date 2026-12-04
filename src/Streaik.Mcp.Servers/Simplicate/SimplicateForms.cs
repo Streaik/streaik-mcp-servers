@@ -58,10 +58,10 @@ internal static class SimplicateForms
         if (call.RequestState is null && call.InputResponses is null && !request.SupportsFormElicitation()) return null;
         var services = request.Services!;
         var http = services.GetRequiredService<IHttpContextAccessor>().HttpContext!;
-        var credentials = (SimplicateCredentials)http.Items[SimplicateHosting.AccessKey]!;
+        var (target, credentials) = http.GetSimplicateAccess();
         var owner = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Route = http.Request.Path.Value, Tenant = http.User.FindFirst("tid")?.Value, User = http.User.FindFirst("oid")?.Value,
+            Route = http.Request.Path.Value, target.Organization, Tenant = http.User.FindFirst("tid")?.Value, User = http.User.FindFirst("oid")?.Value,
             credentials.Key, credentials.Secret, Tool = call.Name, Input = key,
             Arguments = call.Arguments?.OrderBy(item => item.Key, StringComparer.Ordinal),
         });

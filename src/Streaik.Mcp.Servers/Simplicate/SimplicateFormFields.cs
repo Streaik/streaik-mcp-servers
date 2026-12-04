@@ -12,15 +12,15 @@ internal static class SimplicateFormFields
         IEnumerable<JsonObject> items, Func<JsonObject, string?> label)
     {
         var options = LookupOptions(items, label).ToList();
+        if (options.Count == 0)
+            return new ElicitRequestParams.StringSchema { Title = title, Description = "Simplicate ID, not a display name.", Default = current };
         if (current is not null && options.All(option => option.Const != current))
             options.Add(new() { Const = current, Title = $"Current value ({current})" });
-        return options.Count == 0
-            ? new ElicitRequestParams.StringSchema { Title = title, Description = "Simplicate ID, not a display name.", Default = current }
-            : new ElicitRequestParams.TitledSingleSelectEnumSchema
-            { Title = title, Description = "Select a label; the submitted value is its Simplicate ID.", Default = current, OneOf = [.. options] };
+        return new ElicitRequestParams.TitledSingleSelectEnumSchema
+        { Title = title, Description = "Select a label; the submitted value is its Simplicate ID.", Default = current, OneOf = [.. options] };
     }
 
-    private static IEnumerable<ElicitRequestParams.EnumSchemaOption> LookupOptions(IEnumerable<JsonObject> items,
+    internal static IEnumerable<ElicitRequestParams.EnumSchemaOption> LookupOptions(IEnumerable<JsonObject> items,
         Func<JsonObject, string?> label)
         => items.Where(item => Text(item, "id") is not null && item["blocked"]?.GetValue<bool>() != true)
             .GroupBy(item => Text(item, "id"), StringComparer.Ordinal)

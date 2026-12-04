@@ -8,13 +8,11 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Streaik.Mcp.Servers.Simplicate;
 
-internal sealed class SimplicateRelay(IHttpClientFactory clients, IDataProtectionProvider protection, SimplicateOptions options)
+internal sealed class SimplicateRelay(IHttpClientFactory clients, IDataProtectionProvider protection)
 {
     private const string Session = "Mcp-Session-Id";
     private const int MaxBody = 16 * 1024 * 1024;
     private const int MaxSessionLength = 8192;
-    private readonly ITimeLimitedDataProtector sessions = protection.CreateProtector("Streaik.Simplicate.Relay.v1", options.Upstream.AbsoluteUri)
-        .ToTimeLimitedDataProtector();
 
     internal async Task RelayAsync(HttpContext context)
     {
@@ -28,19 +26,20 @@ internal sealed class SimplicateRelay(IHttpClientFactory clients, IDataProtectio
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             limit.MaxRequestBodySize = MaxBody;
 
-        var credentials = (SimplicateCredentials)context.Items[SimplicateHosting.AccessKey]!;
+        var (target, credentials) = context.GetSimplicateAccess();
+        var sessions = protection.CreateProtector("Streaik.Simplicate.Relay.v1", target.Upstream.AbsoluteUri).ToTimeLimitedDataProtector();
         var owner = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[]
         {
             context.User.FindFirst("tid")?.Value, context.User.FindFirst("oid")?.Value, credentials.Key, credentials.Secret,
         })));
-        using var request = new HttpRequestMessage(new HttpMethod(inbound.Method), options.Upstream);
+        using var request = new HttpRequestMessage(new HttpMethod(inbound.Method), target.Upstream);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", $"{credentials.Key}:{credentials.Secret}");
         foreach (var header in new[] { "Accept", "Mcp-Protocol-Version", "Mcp-Method", "Mcp-Name", "Last-Event-ID" })
             if (inbound.Headers.TryGetValue(header, out var value)) request.Headers.TryAddWithoutValidation(header, value.ToArray());
 
         if (inbound.Headers.TryGetValue(Session, out var tokens))
         {
-            var upstream = tokens.Count == 1 ? ReadSession(tokens[0], owner) : null;
+            var upstream = tokens.Count == 1 ? ReadSession(sessions, tokens[0], owner) : null;
             if (upstream is null) { context.Response.StatusCode = 404; return; }
             request.Headers.Add(Session, upstream);
         }
@@ -86,7 +85,7 @@ internal sealed class SimplicateRelay(IHttpClientFactory clients, IDataProtectio
         }
     }
 
-    private string? ReadSession(string? token, string owner)
+    private static string? ReadSession(ITimeLimitedDataProtector sessions, string? token, string owner)
     {
         if (token is not { Length: > 0 and <= MaxSessionLength }) return null;
         try

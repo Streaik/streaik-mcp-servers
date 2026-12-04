@@ -1,10 +1,12 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
 using Streaik.Mcp.Hosting;
 
 namespace Streaik.Mcp.Servers.Simplicate;
@@ -26,8 +28,7 @@ public sealed class SimplicateCredentials
 
     internal static ValueTask<SimplicateCredentials?> FromHeaders(HttpContext context, CancellationToken ct)
     {
-        string? Header(string name) => context.Request.Headers.TryGetValue(name, out var values) && values.Count == 1 ? values[0] : null;
-        return ValueTask.FromResult(Create(Header(KeyHeader), Header(SecretHeader)));
+        return ValueTask.FromResult(Create(SimplicateHosting.SingleHeader(context, KeyHeader), SimplicateHosting.SingleHeader(context, SecretHeader)));
     }
 }
 
@@ -38,6 +39,8 @@ public interface ISimplicateUserCredentials
 
 public sealed class SimplicateOptions
 {
+    public const string OrganizationHeader = "Simplicate-Organization";
+
     private SimplicateOptions(string organization) => Organization = organization;
     public string Organization { get; }
     internal Uri Api { get; private init; } = null!;
@@ -46,9 +49,14 @@ public sealed class SimplicateOptions
     public static SimplicateOptions? Read(IConfiguration configuration)
     {
         if (configuration["Simplicate:Organization"] is not { Length: > 0 } organization) return null;
+        return FromOrganization(organization) ?? throw new InvalidOperationException("Simplicate:Organization must be one DNS label.");
+    }
+
+    internal static SimplicateOptions? FromOrganization(string? organization)
+    {
+        if (organization is not { Length: > 0 and <= 63 } ||
+            !Regex.IsMatch(organization, @"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\z", RegexOptions.CultureInvariant)) return null;
         organization = organization.ToLowerInvariant();
-        if (!System.Text.RegularExpressions.Regex.IsMatch(organization, @"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z"))
-            throw new InvalidOperationException("Simplicate:Organization must be one DNS label.");
         return new(organization)
         {
             Api = new($"https://{organization}.simplicate.app/api/v2/"),
@@ -57,15 +65,29 @@ public sealed class SimplicateOptions
     }
 }
 
+internal sealed record SimplicateRequestAccess(SimplicateOptions Target, SimplicateCredentials Credentials);
+
 public static class SimplicateHosting
 {
     internal const string RestClient = "simplicate-rest";
     internal const string RelayClient = "simplicate-mcp";
-    internal static readonly object AccessKey = new();
+    private static readonly object AccessKey = new();
+
+    internal static string? SingleHeader(HttpContext context, string name) =>
+        context.Request.Headers.TryGetValue(name, out var values) && values.Count == 1 ? values[0] : null;
+
+    internal static SimplicateRequestAccess GetSimplicateAccess(this HttpContext? context) =>
+        context?.Items[AccessKey] as SimplicateRequestAccess ?? throw new McpException("Valid Simplicate credentials are required.");
 
     public static void AddSimplicate(this IServiceCollection services, SimplicateOptions options)
     {
         services.AddSingleton(options);
+        services.AddSimplicate();
+    }
+
+    public static void AddSimplicate(this IServiceCollection services)
+    {
+        services.AddHttpContextAccessor();
         services.AddDataProtection();
         services.AddScoped<SimplicateApi>();
         services.AddSingleton<SimplicateRelay>();
@@ -84,21 +106,28 @@ public static class SimplicateHosting
         AutomaticDecompression = DecompressionMethods.None,
     };
 
-    public static void MapSimplicate(this WebApplication app, SimplicateOptions options, string? entraPolicy = null,
+    public static void MapSimplicateHeaderAuth(this WebApplication app) => app.MapSimplicateCore(null, null, null);
+
+    public static void MapSimplicate(this WebApplication app, SimplicateOptions options, string entraPolicy,
         Action<string, IEndpointConventionBuilder>? bindResource = null)
     {
-        if (entraPolicy is not null && string.IsNullOrWhiteSpace(entraPolicy))
-            throw new ArgumentException("The Entra policy cannot be empty.", nameof(entraPolicy));
-        if (entraPolicy is not null && !app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ISimplicateUserCredentials)))
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entraPolicy);
+        if (!app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ISimplicateUserCredentials)))
             throw new InvalidOperationException("Entra Simplicate requires a per-user credential resolver.");
+        app.MapSimplicateCore(options, entraPolicy, bindResource);
+    }
 
+    private static void MapSimplicateCore(this WebApplication app, SimplicateOptions? options, string? entraPolicy,
+        Action<string, IEndpointConventionBuilder>? bindResource)
+    {
         foreach (var entry in McpCatalog.Servers.Values.Where(entry => entry.Simplicate))
         {
             var endpoint = entry.Id == "simplicate"
                 ? app.MapStreaikMcpRelay(entry.CanonicalPath, entry.Server,
                     app.Services.GetRequiredService<SimplicateRelay>().RelayAsync, entraPolicy, "SimplicateMcp")
                 : app.MapStreaikMcpTransport(entry.CanonicalPath, entry.Server,
-                    SimplicateModules.Configure(entry, options), entraPolicy, "SimplicateMcp");
+                    SimplicateModules.Configure(entry), entraPolicy, "SimplicateMcp");
 
             bindResource?.Invoke(entry.CanonicalPath, endpoint);
             endpoint.Add(builder =>
@@ -109,6 +138,7 @@ public static class SimplicateHosting
                     context.Response.Headers.CacheControl = "no-store";
                     var ct = context.RequestAborted;
                     if (entraPolicy is not null && (context.User.Identity?.IsAuthenticated != true ||
+                        context.Request.Headers.ContainsKey(SimplicateOptions.OrganizationHeader) ||
                         context.Request.Headers.ContainsKey(SimplicateCredentials.KeyHeader) ||
                         context.Request.Headers.ContainsKey(SimplicateCredentials.SecretHeader)))
                     {
@@ -124,7 +154,14 @@ public static class SimplicateHosting
                         await context.Response.WriteAsJsonAsync(new { error = "Valid Simplicate credentials are required." }, ct);
                         return;
                     }
-                    context.Items[AccessKey] = credentials;
+                    var target = options ?? SimplicateOptions.FromOrganization(SingleHeader(context, SimplicateOptions.OrganizationHeader));
+                    if (target is null)
+                    {
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                        await context.Response.WriteAsJsonAsync(new { error = $"Send one {SimplicateOptions.OrganizationHeader} header containing only the Simplicate subdomain." }, ct);
+                        return;
+                    }
+                    context.Items[AccessKey] = new SimplicateRequestAccess(target, credentials);
                     try { await next(context); }
                     finally { context.Items.Remove(AccessKey); }
                 };

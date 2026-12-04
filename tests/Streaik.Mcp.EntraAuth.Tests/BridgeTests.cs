@@ -248,7 +248,7 @@ public sealed partial class BridgeTests
     {
         await using var noBridge = await Fixture.StartAsync(bridge: false);
         await using var header = await Fixture.StartAsync(headerAuth: true);
-        foreach (var path in McpCatalog.Servers.Values.Where(entry => entry.Obo is not null).SelectMany(entry => entry.RoutePaths))
+        foreach (var path in McpCatalog.Servers.Values.Where(entry => !entry.Simplicate && entry.Obo is not null).SelectMany(entry => entry.RoutePaths))
         {
             Assert.Equal(HttpStatusCode.NotFound, (await noBridge.McpAsync("https://localhost" + path, method: "resources/list")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await noBridge.Client.GetAsync("/.well-known/oauth-protected-resource" + path)).StatusCode);
@@ -428,10 +428,10 @@ public sealed partial class BridgeTests
             if (directV1) config["Mcp:OAuth:Profiles:default:DirectBearerClients:0"] = Spa;
             if (bridge) builder.Configuration.AddInMemoryCollection(config);
             if (overrides is not null) builder.Configuration.AddInMemoryCollection(overrides);
-            var simplicate = SimplicateOptions.Read(builder.Configuration);
-            if (simplicate is not null)
+            var simplicate = headerAuth ? null : SimplicateOptions.Read(builder.Configuration);
+            if (headerAuth || simplicate is not null)
             {
-                builder.Services.AddSimplicate(simplicate);
+                builder.Services.AddSimplicate();
                 builder.Services.AddSimplicateCors(builder.Configuration);
             }
             var access = McpHosting.ResolveProviderAccess(builder.Configuration, headerAuth);
@@ -442,7 +442,7 @@ public sealed partial class BridgeTests
                 var header = builder.Build();
                 header.UseCors();
                 header.MapStreaikMcp();
-                if (simplicate is not null) header.MapSimplicate(simplicate);
+                if (headerAuth) header.MapSimplicateHeaderAuth();
                 header.MapStreaikMcpAccessMetadata(graphObo: false);
                 header.MapStreaikMcpDiscovery();
                 await header.StartAsync();

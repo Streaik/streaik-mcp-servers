@@ -8,15 +8,16 @@ using ModelContextProtocol.Protocol;
 
 namespace Streaik.Mcp.Servers.Simplicate;
 
-internal sealed class SimplicateApi(IHttpClientFactory clients, IHttpContextAccessor accessor, SimplicateOptions options)
+internal sealed class SimplicateApi(IHttpClientFactory clients, IHttpContextAccessor accessor)
 {
+    private SimplicateRequestAccess Access => accessor.HttpContext.GetSimplicateAccess();
+
     internal async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, JsonObject? body, CancellationToken ct)
     {
-        if (uri.Scheme != "https" || uri.IdnHost != options.Api.IdnHost || !uri.IsDefaultPort ||
-            !uri.AbsolutePath.StartsWith(options.Api.AbsolutePath, StringComparison.Ordinal) || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
-            throw new McpException("The Simplicate API URL is outside the configured organization.");
-        var credentials = accessor.HttpContext?.Items[SimplicateHosting.AccessKey] as SimplicateCredentials
-            ?? throw new McpException("Valid Simplicate credentials are required.");
+        var (target, credentials) = Access;
+        if (uri.Scheme != "https" || uri.IdnHost != target.Api.IdnHost || !uri.IsDefaultPort ||
+            !uri.AbsolutePath.StartsWith(target.Api.AbsolutePath, StringComparison.Ordinal) || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
+            throw new McpException("The Simplicate API URL is outside the request organization.");
         using var request = new HttpRequestMessage(method, uri);
         request.Headers.Add(SimplicateCredentials.KeyHeader, credentials.Key);
         request.Headers.Add(SimplicateCredentials.SecretHeader, credentials.Secret);
@@ -30,13 +31,44 @@ internal sealed class SimplicateApi(IHttpClientFactory clients, IHttpContextAcce
 
     internal async Task<T?> GetAsync<T>(string path, CancellationToken ct)
     {
-        using var response = await SendAsync(HttpMethod.Get, options.Url(path), null, ct);
+        using var response = await SendAsync(HttpMethod.Get, Access.Target.Url(path), null, ct);
         return await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct);
     }
 
     internal Task<SimplicateItemData<T>?> ItemAsync<T>(string path, CancellationToken ct) => GetAsync<SimplicateItemData<T>>(path, ct);
 
     internal Task<SimplicateData<T>?> PageAsync<T>(string path, CancellationToken ct) => GetAsync<SimplicateData<T>>(path, ct);
+
+    internal async Task<SimplicateData<T>> ReadSearchAsync<T>(string endpoint, string filter, int? limit, int? offset, CancellationToken ct)
+    {
+        if (limit < 0 || offset < 0) throw new McpException("Limit and offset cannot be negative.");
+        const int pageSize = 100;
+        var query = filter.Length == 0 ? "" : filter + "&";
+        async Task<SimplicateData<T>> Page(int size, long start)
+        {
+            var result = await PageAsync<T>($"{endpoint}?{query}limit={size}&offset={start}&metadata=count", ct);
+            if (result?.Data is null || result.Errors?.Any() == true) throw new McpException("Simplicate did not return a list.");
+            return result;
+        }
+
+        if (limit is <= pageSize) return await Page(limit.Value, offset ?? 0);
+
+        // Bound the response like Projects, but start at the requested offset and preserve the upstream count.
+        var maximum = Math.Min(limit ?? 10_000, 10_000);
+        var items = new List<T>();
+        int? count = null;
+        while (items.Count < maximum)
+        {
+            var size = Math.Min(pageSize, maximum - items.Count);
+            var start = (long)(offset ?? 0) + items.Count;
+            var page = await Page(size, start);
+            count ??= page.Metadata?.Count;
+            var batch = page.Data!.Take(size).ToList();
+            items.AddRange(batch);
+            if (batch.Count < size || count > 0 && start + batch.Count >= count) break;
+        }
+        return new() { Data = items, Metadata = new() { Count = count ?? items.Count, Offset = offset, Limit = limit } };
+    }
 
     internal async Task<List<T>> ListAsync<T>(string endpoint, string filter, int maxResults, CancellationToken ct)
     {
@@ -72,7 +104,7 @@ internal sealed class SimplicateApi(IHttpClientFactory clients, IHttpContextAcce
 
     internal async Task<CallToolResult> WriteAsync(string path, JsonObject body, bool update, CancellationToken ct)
     {
-        using var response = await SendAsync(update ? HttpMethod.Put : HttpMethod.Post, options.Url(path), body, ct);
+        using var response = await SendAsync(update ? HttpMethod.Put : HttpMethod.Post, Access.Target.Url(path), body, ct);
         if (response.StatusCode == System.Net.HttpStatusCode.NoContent)
             return LocalToolSupport.Text(update ? "Simplicate record updated." : "Simplicate record created.");
         var result = await response.Content.ReadAsStringAsync(ct);
@@ -85,7 +117,7 @@ internal sealed class SimplicateApi(IHttpClientFactory clients, IHttpContextAcce
 
     internal async Task DeleteAsync(string path, CancellationToken ct)
     {
-        using var response = await SendAsync(HttpMethod.Delete, options.Url(path), null, ct);
+        using var response = await SendAsync(HttpMethod.Delete, Access.Target.Url(path), null, ct);
     }
 }
 

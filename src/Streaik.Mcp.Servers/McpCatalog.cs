@@ -18,7 +18,7 @@ public static class McpCatalog
     public sealed record Entry(string Id, JsonElement Server, JsonElement Capabilities, IReadOnlyDictionary<string, string>? Obo)
     {
         public string? Instructions { get; init; }
-        public bool Simplicate => Id is "simplicate" or "simplicate-projects" or "simplicate-workflows";
+        public bool Simplicate => Id == "simplicate" || global::Streaik.Mcp.Servers.Simplicate.SimplicateModules.Contains(Id);
         private string ServerName => Server.GetProperty("name").GetString()!.Split('/')[^1];
         // AIHappey lowercases the original name without splitting compound words.
         public string CanonicalPath => "/" + ServerName.ToLowerInvariant();

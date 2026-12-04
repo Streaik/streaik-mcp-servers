@@ -64,6 +64,8 @@ if (bridge is not null)
     app.MapMcpOAuth(bridge, simplicate);
 }
 else app.MapStreaikMcp();
+if (simplicate is null)
+    app.Logger.LogInformation("Simplicate routes are not mounted or discoverable. Set Simplicate__Organization and Simplicate__KeyVaultUri to enable them.");
 app.MapStreaikMcpAccessMetadata(graphObo: bridge is not null);
 app.MapStreaikMcpDiscovery(bridge is not null ? McpOAuth.Policy : null);
 await app.RunAsync();

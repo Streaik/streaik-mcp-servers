@@ -64,6 +64,11 @@ public static class McpTransport
         Action<McpServerOptions> configureSession, string? authorizationPolicy = null, string? corsPolicy = null) =>
         MapTransport(app, path, server, configureSession, authorizationPolicy, corsPolicy);
 
+    /// <summary>Maps a discoverable stateless transport configured from each authenticated request.</summary>
+    public static IEndpointConventionBuilder MapStreaikMcpTransport(this WebApplication app, string path, JsonElement server,
+        Func<HttpContext, McpServerOptions, CancellationToken, Task> configureSession, string? authorizationPolicy = null, string? corsPolicy = null) =>
+        MapTransport(app, path, server, configureSession, authorizationPolicy, corsPolicy);
+
     /// <summary>Maps a fixed upstream transport, without imposing the local SDK's protocol version.</summary>
     public static IEndpointConventionBuilder MapStreaikMcpRelay(this WebApplication app, string path, JsonElement server,
         RequestDelegate relay, string? authorizationPolicy, string corsPolicy)
