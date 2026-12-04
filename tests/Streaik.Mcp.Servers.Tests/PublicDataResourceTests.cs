@@ -14,8 +14,8 @@ public sealed class PublicDataResourceTests
     private const string Download = "https://public.ep-online.nl/api/v4/Mutatiebestand/DownloadInfo?fileType=csv";
 
     [Theory]
-    [InlineData("european-central-bank", "https://data-api.ecb.europa.eu/service/dataflow?format=jsondata", 0, 3)]
-    [InlineData("tweede-kamer", "https://gegevensmagazijn.tweedekamer.nl/OData/v4/2.0/Commissie?$orderby=NaamNL desc", 1, 5)]
+    [InlineData("europeancentralbank", "https://data-api.ecb.europa.eu/service/dataflow?format=jsondata", 0, 3)]
+    [InlineData("tweedekamer", "https://gegevensmagazijn.tweedekamer.nl/OData/v4/2.0/Commissie?$orderby=NaamNL desc", 1, 5)]
     [InlineData("stedin-eklok", "https://api.eklok.nl/feed?interpolated=10", 2, 1)]
     public async Task PublicRoutesListAndReadResourcesWithoutForwardingCallerCredentials(string server, string uri, int resources, int templates)
     {

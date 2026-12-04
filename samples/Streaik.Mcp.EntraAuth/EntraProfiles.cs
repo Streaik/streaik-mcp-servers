@@ -20,13 +20,14 @@ internal sealed class EntraProfiles
 {
     internal const string ResourceMetadata = "/.well-known/oauth-protected-resource";
     internal const string IssuerMetadata = "/.well-known/oauth-authorization-server";
-    internal static CustomMcpRoutes CustomRoutes { get; } = new(McpCatalog.Servers.Keys.Concat(McpHosting.ServerIds));
+    internal static CustomMcpRoutes CustomRoutes { get; } = new(McpCatalog.RouteIds);
     internal string BaseUrl { get; }
     internal string Origin { get; }
     internal string Prefix { get; }
     internal bool CustomEnabled { get; private init; }
     internal IReadOnlyDictionary<string, EntraProfile> Profiles { get; }
     internal IReadOnlyDictionary<string, McpResource> Servers { get; }
+    internal IReadOnlyDictionary<string, McpResource> ResourcesByPath { get; }
     internal IReadOnlyDictionary<string, HashSet<string>> PublicClients { get; }
 
     private EntraProfiles(Uri baseUri, Dictionary<string, EntraProfile> profiles, Dictionary<string, McpResource> servers,
@@ -37,6 +38,11 @@ internal sealed class EntraProfiles
         Prefix = baseUri.AbsolutePath.TrimEnd('/');
         Profiles = profiles;
         Servers = servers;
+        ResourcesByPath = servers.SelectMany(pair => McpCatalog.Servers[pair.Key].RoutePaths.Select(path => (Path: path, Resource: pair.Value with
+        {
+            Url = BaseUrl + path,
+            MetadataUrl = Origin + ResourceMetadata + Prefix + path,
+        }))).ToDictionary(route => route.Path, route => route.Resource, StringComparer.Ordinal);
         PublicClients = publicClients;
     }
 
@@ -99,8 +105,8 @@ internal sealed class EntraProfiles
             {
                 [GraphReads.Target] = GraphReads.Origin + "/Files.ReadWrite",
             };
-            return new McpResource(profiles[assignments.GetValueOrDefault(id) ?? "default"], $"{baseUri.AbsoluteUri.TrimEnd('/')}/{id}",
-                $"{baseUri.GetLeftPart(UriPartial.Authority)}{ResourceMetadata}{baseUri.AbsolutePath.TrimEnd('/')}/{id}", scopesForResource);
+            return new McpResource(profiles[assignments.GetValueOrDefault(id) ?? "default"], baseUri.AbsoluteUri.TrimEnd('/') + entry.CanonicalPath,
+                baseUri.GetLeftPart(UriPartial.Authority) + ResourceMetadata + baseUri.AbsolutePath.TrimEnd('/') + entry.CanonicalPath, scopesForResource);
         }, StringComparer.Ordinal);
         return new EntraProfiles(baseUri, profiles, servers, publicClients)
         { CustomEnabled = !string.IsNullOrWhiteSpace(configuration.GetConnectionString("CustomMcp")) };

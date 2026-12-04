@@ -30,7 +30,7 @@ public sealed class OmgevingswetTests
             item => item.GetProperty("server").GetProperty("name").GetString()!.EndsWith("/" + name, StringComparison.Ordinal));
         var info = entry.GetProperty("server");
         var remote = info.GetProperty("remotes")[0];
-        Assert.EndsWith("/" + server, remote.GetProperty("url").GetString());
+        Assert.EndsWith("/" + name.ToLowerInvariant(), remote.GetProperty("url").GetString());
         Assert.Equal("X-Api-Key", remote.GetProperty("headers")[0].GetProperty("name").GetString());
         Assert.False(info.TryGetProperty("_meta", out _));
 

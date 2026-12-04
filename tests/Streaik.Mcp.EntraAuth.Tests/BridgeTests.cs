@@ -54,7 +54,7 @@ public sealed partial class BridgeTests
             Assert.Equal(servers.Count, export.GetProperty("metadata").GetProperty("count").GetInt32());
             var origin = $"https://{authority}/team/mcp";
             foreach (var (path, name) in new[] { ("openai-images", "OpenAI-Images"), ("google-images", "Google-Images"),
-                ("anthropic-skills", "Anthropic-Skills"), ("microsoft-outlook-mail", "Microsoft-OutlookMail") })
+                ("anthropic-skills", "Anthropic-Skills"), ("microsoft-outlookmail", "Microsoft-OutlookMail") })
             {
                 var endpoint = $"{origin}/{path}";
                 var server = servers[endpoint];
@@ -140,8 +140,8 @@ public sealed partial class BridgeTests
     }
 
     [Theory]
-    [InlineData("microsoft-outlook-calendar", "https://graph.microsoft.com/beta/me/calendar/calendarView?startDateTime=2026-11-24T00%3A00%3A00Z&endDateTime=2026-11-25T00%3A00%3A00Z&$select=subject,start,end,location,organizer,isOnlineMeeting")]
-    [InlineData("microsoft-outlook-mail", "https://graph.microsoft.com/beta/me/mailFolders/Inbox/messages?$top=15&$select=id,subject,from,receivedDateTime,isRead")]
+    [InlineData("microsoft-outlookcalendar", "https://graph.microsoft.com/beta/me/calendar/calendarView?startDateTime=2026-11-24T00%3A00%3A00Z&endDateTime=2026-11-25T00%3A00%3A00Z&$select=subject,start,end,location,organizer,isOnlineMeeting")]
+    [InlineData("microsoft-outlookmail", "https://graph.microsoft.com/beta/me/mailFolders/Inbox/messages?$top=15&$select=id,subject,from,receivedDateTime,isRead")]
     [InlineData("microsoft-onenote", "https://graph.microsoft.com/beta/me/onenote/pages/0-abcd!123/content")]
     [InlineData("microsoft-users", "https://graph.microsoft.com/beta/users/ada%40example.test/presence")]
     [InlineData("microsoft-user-management", "https://graph.microsoft.com/beta/directory/deletedItems/microsoft.graph.user")]
@@ -167,12 +167,15 @@ public sealed partial class BridgeTests
     [InlineData("microsoft-identity-governance", "https://graph.microsoft.com/beta/identityGovernance/entitlementManagement/accessPackageAssignmentPolicies?$filter=accessPackageId%20eq%20'package-1'&$top=100")]
     [InlineData("microsoft-purview-ediscovery", "https://graph.microsoft.com/v1.0/security/cases/ediscoveryCases/case-1/custodians")]
     [InlineData("microsoft-records-management", "https://graph.microsoft.com/v1.0/security/labels/retentionLabels/label-1/descriptors")]
-    public async Task CatalogCapabilitiesReadThroughResourceBoundDelegation(string id, string uri)
+    public async Task CatalogCapabilitiesReadThroughResourceBoundDelegation(string route, string uri)
     {
         await using var host = await Fixture.StartAsync();
-        var endpoint = Base + "/" + id;
+        var path = "/" + route;
+        var entry = Assert.Single(McpCatalog.Servers.Values, item => item.RoutePaths.Contains(path));
+        var id = entry.Id;
+        var endpoint = Base + path;
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.McpAsync(endpoint, method: "resources/list")).StatusCode);
-        var metadata = await host.Client.GetFromJsonAsync<JsonElement>("/.well-known/oauth-protected-resource/team/mcp/" + id);
+        var metadata = await host.Client.GetFromJsonAsync<JsonElement>("/.well-known/oauth-protected-resource/team/mcp" + path);
         Assert.Equal(endpoint, metadata.GetProperty("resource").GetString());
         Assert.Equal(Base + "/oauth/default", metadata.GetProperty("authorization_servers")[0].GetString());
         var assertion = host.Jwt(DefaultApp, Spa);
@@ -181,7 +184,7 @@ public sealed partial class BridgeTests
         var another = McpCatalog.Servers.Values.First(entry => entry.Obo is not null && entry.Id != id);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.McpAsync(Base + "/" + another.Id, token, "resources/list")).StatusCode);
 
-        var definition = McpCatalog.Servers[id].Capabilities;
+        var definition = entry.Capabilities;
         var discovered = (await ReadRpc(await host.McpAsync(endpoint, token, "server/discover"))).GetProperty("result");
         var capabilities = discovered.GetProperty("capabilities");
         Assert.True(capabilities.TryGetProperty("resources", out _));
@@ -219,7 +222,7 @@ public sealed partial class BridgeTests
         Assert.Equal(assertion, host.Entra.LastForm["assertion"].ToString());
         Assert.Equal("on_behalf_of", host.Entra.LastForm["requested_token_use"].ToString());
         Assert.Equal(DefaultApp, host.Entra.LastForm["client_id"].ToString());
-        Assert.Equal(McpCatalog.Servers[id].Obo![GraphReads.Target], host.Entra.LastForm["scope"].ToString());
+        Assert.Equal(entry.Obo![GraphReads.Target], host.Entra.LastForm["scope"].ToString());
     }
 
     [Fact]
@@ -244,11 +247,11 @@ public sealed partial class BridgeTests
     {
         await using var noBridge = await Fixture.StartAsync(bridge: false);
         await using var header = await Fixture.StartAsync(headerAuth: true);
-        foreach (var id in McpCatalog.Servers.Values.Where(entry => entry.Obo is not null).Select(entry => entry.Id))
+        foreach (var path in McpCatalog.Servers.Values.Where(entry => entry.Obo is not null).SelectMany(entry => entry.RoutePaths))
         {
-            Assert.Equal(HttpStatusCode.NotFound, (await noBridge.McpAsync("https://localhost/" + id, method: "resources/list")).StatusCode);
-            Assert.Equal(HttpStatusCode.NotFound, (await noBridge.Client.GetAsync("/.well-known/oauth-protected-resource/" + id)).StatusCode);
-            Assert.Equal(HttpStatusCode.NotFound, (await header.McpAsync("https://localhost/" + id, "provider-key", "resources/list")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await noBridge.McpAsync("https://localhost" + path, method: "resources/list")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await noBridge.Client.GetAsync("/.well-known/oauth-protected-resource" + path)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await header.McpAsync("https://localhost" + path, "provider-key", "resources/list")).StatusCode);
         }
     }
 
@@ -435,7 +438,8 @@ public sealed partial class BridgeTests
                 header.MapStreaikMcpAccessMetadata(graphObo: false);
                 header.MapStreaikMcpDiscovery();
                 await header.StartAsync();
-                return new Fixture(header, new HttpClient { BaseAddress = new Uri(header.Urls.Single()) }, entra, downstream);
+                return new Fixture(header, new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                { BaseAddress = new Uri(header.Urls.Single()) }, entra, downstream);
             }
 
             var settings = EntraProfiles.Read(builder.Configuration, access)!;

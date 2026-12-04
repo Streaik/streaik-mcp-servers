@@ -44,17 +44,19 @@ internal static class McpOAuth
 
     internal static void MapMcpOAuth(this WebApplication app, EntraProfiles settings)
     {
-        app.MapStreaikMcp(Policy, (id, endpoint) =>
+        void BindResource(string path, IEndpointConventionBuilder endpoint)
         {
-            if (settings.Servers.TryGetValue(id, out var resource)) endpoint.WithMetadata(resource);
-        });
+            if (settings.ResourcesByPath.TryGetValue(path, out var resource)) endpoint.WithMetadata(resource);
+        }
 
-        foreach (var (id, resource) in settings.Servers)
-        {
+        app.MapStreaikMcp(Policy, configureServer: null, configureRoute: BindResource);
+        foreach (var id in settings.Servers.Keys)
             if (GraphMcp.Find(id) is { } graph)
-                app.MapProtectedStreaikMcp(id, Policy, graph.Configure).WithMetadata(resource);
+                app.MapProtectedStreaikMcp(id, Policy, graph.Configure, BindResource);
 
-            app.MapGet($"{EntraProfiles.ResourceMetadata}{settings.Prefix}/{id}", () => Results.Json(new
+        foreach (var (path, resource) in settings.ResourcesByPath)
+        {
+            app.MapGet(EntraProfiles.ResourceMetadata + settings.Prefix + path, () => Results.Json(new
             {
                 resource = resource.Url,
                 authorization_servers = new[] { settings.Issuer(resource.Profile) },
@@ -201,11 +203,10 @@ internal static class McpOAuth
 
     private static McpResource? FindResource(EntraProfiles settings, EntraProfile profile, StringValues value)
     {
-        if (One(value, 2048) is not { } url) return null;
-        var resource = settings.Servers.Values.FirstOrDefault(candidate => candidate.Profile == profile && candidate.Url == url);
-        if (resource is not null || !url.StartsWith(settings.BaseUrl + "/", StringComparison.Ordinal)) return resource;
-        var custom = settings.CustomResource(url[settings.BaseUrl.Length..]);
-        return custom?.Profile == profile ? custom : null;
+        if (One(value, 2048) is not { } url || !url.StartsWith(settings.BaseUrl + "/", StringComparison.Ordinal)) return null;
+        var path = url[settings.BaseUrl.Length..];
+        var resource = settings.ResourcesByPath.GetValueOrDefault(path) ?? settings.CustomResource(path);
+        return resource?.Profile == profile ? resource : null;
     }
 
     private static string? One(StringValues value, int length) => value.Count == 1 && value[0] is { Length: > 0 } text && text.Length <= length ? text : null;

@@ -137,7 +137,12 @@ public static class McpHosting
     }
 
     public static void MapStreaikMcp(this WebApplication app, string? authorizationPolicy = null,
-        Action<string, IEndpointConventionBuilder>? configureServer = null)
+        Action<string, IEndpointConventionBuilder>? configureServer = null) =>
+        app.MapStreaikMcp(authorizationPolicy, configureServer, configureRoute: null);
+
+    /// <summary>Maps the fixed servers. Route conventions receive the individual path; server conventions apply to all its paths.</summary>
+    public static void MapStreaikMcp(this WebApplication app, string? authorizationPolicy,
+        Action<string, IEndpointConventionBuilder>? configureServer, Action<string, IEndpointConventionBuilder>? configureRoute)
     {
         var access = app.Services.GetRequiredService<McpProviderAccess>();
         foreach (var server in Servers)
@@ -149,7 +154,7 @@ public static class McpHosting
                 !app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IMcpOnBehalfOf))))
                 throw new InvalidOperationException($"Managed MCP '{id}' requires Microsoft OAuth and delegated OBO configuration.");
 
-            var endpoint = app.MapStreaikMcpTransport($"/{id}", server.Catalog.Server, session =>
+            var endpoint = MapFixedRoutes(app, id, server.Catalog, managed ? authorizationPolicy : null, session =>
             {
                 session.ServerInfo = server.Catalog.CreateServerInfo();
                 session.ServerInstructions = server.Catalog.Instructions;
@@ -166,8 +171,7 @@ public static class McpHosting
                     server.Prompts.Configure(session.Handlers);
                     server.Resources?.Configure(session.Handlers);
                 }
-            }, managed ? authorizationPolicy : null, "StreaikMcp")
-                .WithMetadata(new McpUsage.EndpointPath($"/{id}"), new ProviderEndpoint(server.Credentials, managed));
+            }, configureRoute).WithMetadata(new ProviderEndpoint(server.Credentials, managed));
             configureServer?.Invoke(id, endpoint);
         }
     }
@@ -175,8 +179,9 @@ public static class McpHosting
     public static void MapStreaikMcpAccessMetadata(this WebApplication app, bool graphObo)
     {
         var access = app.Services.GetRequiredService<McpProviderAccess>();
-        var modes = Servers.Where(server => server.Credentials is not null && !server.Implementation.DelegatedOnly).ToDictionary(server => server.Catalog.Id,
-            server => access.IsManaged(server.Catalog.Id) ? "delegated" : "headers", StringComparer.Ordinal);
+        var modes = Servers.Where(server => server.Credentials is not null && !server.Implementation.DelegatedOnly)
+            .SelectMany(server => server.Catalog.RoutePaths.Select(path => (Id: path[1..], Managed: access.IsManaged(server.Catalog.Id))))
+            .ToDictionary(route => route.Id, route => route.Managed ? "delegated" : "headers", StringComparer.Ordinal);
         app.MapGet("/.well-known/streaik-mcp-access", (HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
@@ -186,12 +191,42 @@ public static class McpHosting
 
     // Opt-in transports must supply an authorization policy; the public sample only maps the built-ins above.
     public static IEndpointConventionBuilder MapProtectedStreaikMcp(this WebApplication app, string id,
-        string authorizationPolicy, Action<McpServerOptions> configureSession)
+        string authorizationPolicy, Action<McpServerOptions> configureSession) =>
+        app.MapProtectedStreaikMcp(id, authorizationPolicy, configureSession, configureRoute: null);
+
+    public static IEndpointConventionBuilder MapProtectedStreaikMcp(this WebApplication app, string id,
+        string authorizationPolicy, Action<McpServerOptions> configureSession, Action<string, IEndpointConventionBuilder>? configureRoute)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(authorizationPolicy);
-        var path = $"/{id}";
-        return app.MapStreaikMcpTransport(path, McpCatalog.Servers.TryGetValue(id, out var entry) ? entry.Server : null,
-            configureSession, authorizationPolicy, "StreaikMcp").WithMetadata(new McpUsage.EndpointPath(path));
+        return MapFixedRoutes(app, id, McpCatalog.Servers.GetValueOrDefault(id), authorizationPolicy, configureSession, configureRoute);
+    }
+
+    private static IEndpointConventionBuilder MapFixedRoutes(WebApplication app, string id, McpCatalog.Entry? entry,
+        string? authorizationPolicy, Action<McpServerOptions> configureSession, Action<string, IEndpointConventionBuilder>? configureRoute)
+    {
+        var canonical = entry?.CanonicalPath ?? $"/{id}";
+        var endpoints = (entry?.RoutePaths ?? [canonical]).Select(path =>
+        {
+            // The alias is a full transport, but discovery must publish only the canonical path.
+            var endpoint = app.MapStreaikMcpTransport(path, path == canonical ? entry?.Server : null,
+                configureSession, authorizationPolicy, "StreaikMcp").WithMetadata(new McpUsage.EndpointPath(path));
+            configureRoute?.Invoke(path, endpoint);
+            return endpoint;
+        }).ToArray();
+        return endpoints.Length == 1 ? endpoints[0] : new FixedRouteEndpoints(endpoints);
+    }
+
+    private sealed class FixedRouteEndpoints(IEndpointConventionBuilder[] endpoints) : IEndpointConventionBuilder
+    {
+        public void Add(Action<EndpointBuilder> convention)
+        {
+            foreach (var endpoint in endpoints) endpoint.Add(convention);
+        }
+
+        public void Finally(Action<EndpointBuilder> convention)
+        {
+            foreach (var endpoint in endpoints) endpoint.Finally(convention);
+        }
     }
 
     internal static bool IsManagedProviderRequest(HttpContext? context) =>
