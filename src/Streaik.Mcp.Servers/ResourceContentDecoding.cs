@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers.Content;
 
 namespace Streaik.Mcp.Servers;
@@ -21,6 +22,7 @@ internal sealed class ResourceContentDecoding(IEnumerable<IContentDecoder> decod
     internal static void AddServices(IServiceCollection services)
     {
         services.TryAddScoped<ResourceContentDecoding>();
+        services.TryAddSingleton<IPdfResourceTextExtractor, PdfContentDecoder>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, PdfContentDecoder>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, RtfContentDecoder>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, HtmlContentDecoder>());

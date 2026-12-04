@@ -172,7 +172,12 @@ public sealed partial class BridgeTests
         using var wrongResource = await host.McpAsync(Base + "/other-sales", releaseToken, "server/discover");
         Assert.Equal(HttpStatusCode.Unauthorized, wrongResource.StatusCode);
 
-        var read = await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", dynamics, new() { ["uri"] = dynamics }));
+        var invalidPage = await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", dynamics,
+            new() { ["uri"] = dynamics, ["_meta"] = new Dictionary<string, object> { ["limit"] = 0 } }));
+        Assert.Equal((int)McpErrorCode.InvalidParams, invalidPage.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal(0, upstreamCalls);
+        var read = await ReadRpc(await host.McpAsync(release, releaseToken, "resources/read", dynamics,
+            new() { ["uri"] = dynamics, ["_meta"] = new Dictionary<string, object> { ["limit"] = 1 } }));
         Assert.Contains("value", read.GetProperty("result").GetRawText());
         Assert.Equal("https://contoso.crm4.dynamics.com/.default", host.Entra.LastForm["scope"].ToString());
         Assert.Equal(1, upstreamCalls);

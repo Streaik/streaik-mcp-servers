@@ -4,10 +4,10 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace Streaik.Mcp.Custom;
 
-internal sealed record MicrosoftResourceTarget(Uri Uri, string? Scope, bool GraphDownload = false)
+internal sealed record MicrosoftResourceTarget(Uri Uri, string? Scope, bool GraphDownload = false, SharePointNews? News = null)
 {
     internal const string GraphHost = "graph.microsoft.com";
-    private const string Graph = "https://" + GraphHost;
+    internal const string Graph = "https://" + GraphHost;
 
     internal static MicrosoftResourceTarget Resolve(Uri uri, string? sharePointTenant)
     {
@@ -19,6 +19,8 @@ internal sealed record MicrosoftResourceTarget(Uri Uri, string? Scope, bool Grap
             if (!IsTenantSharePoint(host, sharePointTenant)) throw CustomWebResources.Failure("This SharePoint tenant is not configured for delegated MCP reads.");
             if (path.Contains("/_api/", StringComparison.OrdinalIgnoreCase))
                 return new(uri, $"https://{sharePointTenant}.sharepoint.com/.default");
+            if (SharePointNews.TryResolve(uri) is { } news)
+                return new(news.SiteUri, Graph + "/Sites.Read.All", News: news);
             // Translate SharePoint sharing/file links through Graph; do not send a Graph bearer to the original URL.
             var share = "u!" + WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(uri.AbsoluteUri));
             return new(new Uri($"{Graph}/v1.0/shares/{share}/driveItem/content"), Graph + "/Files.ReadWrite", true);

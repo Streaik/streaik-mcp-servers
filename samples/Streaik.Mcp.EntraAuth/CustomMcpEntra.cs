@@ -12,6 +12,7 @@ internal static class CustomMcpEntra
         services.AddSingleton<ICustomMcpStore>(new CustomBlobStore(connection, string.IsNullOrWhiteSpace(name) ? CustomBlobStore.DefaultContainer : name));
         services.AddStreaikCustomMcp(EntraProfiles.CustomRoutes);
         services.AddCustomWebResources<CustomEntraAccess>();
+        services.Configure<CustomWebResourceOptions>(configuration.GetSection("Mcp:Custom:Resources"));
     }
 
     internal static void MapCustomMcp(this WebApplication app, EntraProfiles settings)

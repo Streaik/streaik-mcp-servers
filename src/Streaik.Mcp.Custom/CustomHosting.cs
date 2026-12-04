@@ -17,6 +17,9 @@ namespace Streaik.Mcp.Custom;
 public interface ICustomMcpResourceReader
 {
     ValueTask<ReadResourceResult> ReadAsync(Uri uri, string input, string? mimeType, CancellationToken cancellationToken);
+
+    async ValueTask<ReadResourceResult> ReadAsync(Uri uri, string input, string? mimeType, ResourceReadPage page, CancellationToken cancellationToken) =>
+        page.ApplyToText(await ReadAsync(uri, input, mimeType, cancellationToken));
 }
 
 /// <summary>Defines the custom server IDs available in the host's root MCP namespace.</summary>
@@ -140,7 +143,8 @@ public static class CustomHosting
             var exact = Array.Find(definition.Resources, item => item.Uri == input);
             var template = exact is null ? Array.Find(definition.ResourceTemplates, item => CustomResourceUris.Matches(item.UriTemplate, uri)) : null;
             if (exact is null && template is null) throw NotFound();
-            return request.Services!.GetRequiredService<ICustomMcpResourceReader>().ReadAsync(uri, input!, exact?.MimeType ?? template?.MimeType, ct);
+            var page = ResourceReadPage.FromMetadata(request.Params!.Meta);
+            return request.Services!.GetRequiredService<ICustomMcpResourceReader>().ReadAsync(uri, input!, exact?.MimeType ?? template?.MimeType, page, ct);
         };
     }
 

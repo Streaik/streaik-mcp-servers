@@ -495,12 +495,11 @@ public sealed partial class BridgeTests
             if (headers is not null) foreach (var (key, value) in headers) request.Headers.Add(key, value);
             request.Headers.Accept.ParseAdd("application/json, text/event-stream");
             parameters ??= new();
-            var metadata = new Dictionary<string, object>
-            {
-                ["io.modelcontextprotocol/protocolVersion"] = McpHosting.ProtocolVersion,
-                ["io.modelcontextprotocol/clientCapabilities"] = clientCapabilities ?? new { },
-                ["io.modelcontextprotocol/clientInfo"] = new { name = "Bridge tests", version = "1.0.0" },
-            };
+            var metadata = parameters.TryGetValue("_meta", out var extra) && extra is Dictionary<string, object> supplied
+                ? new Dictionary<string, object>(supplied) : new Dictionary<string, object>();
+            metadata["io.modelcontextprotocol/protocolVersion"] = McpHosting.ProtocolVersion;
+            metadata["io.modelcontextprotocol/clientCapabilities"] = clientCapabilities ?? new { };
+            metadata["io.modelcontextprotocol/clientInfo"] = new { name = "Bridge tests", version = "1.0.0" };
             if (progressToken is not null) metadata["progressToken"] = progressToken;
             parameters["_meta"] = metadata;
             request.Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method, @params = parameters });
