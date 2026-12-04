@@ -11,7 +11,7 @@ namespace Streaik.Mcp.EntraAuth.Tests;
 public sealed partial class BridgeTests
 {
     [Fact]
-    public async Task Discovery_exports_current_custom_releases_without_changing_transport_access()
+    public async Task Discovery_exports_live_custom_definitions_without_changing_transport_access()
     {
         const string listingPath = "/team/mcp/v0.1/servers";
         const string authority = "tools.example.test";
@@ -26,16 +26,18 @@ public sealed partial class BridgeTests
         var group = Guid.NewGuid();
         var first = await Put(ownerOnly, "1.0.0");
         var next = await Put(ownerOnly, "1.1.0");
-        await store.SaveAsync(ownerOnly, new(tenant, [owner], [], false, false, new("1.1.0", next), "1.0.0", new() { ["1.0.0"] = first }), null, default);
+        // Load the actual old JSON shape, including an unpublished draft that must never take precedence.
+        await store.SaveAsync(ownerOnly, JsonSerializer.Deserialize<CustomManifest>($$"""
+            {"tenantId":"{{tenant}}","owners":["{{owner}}"],"groups":[],"tenantVisible":false,"hidden":false,
+             "draft":{"version":"1.1.0","hash":"{{next}}"},"current":"1.0.0","releases":{"1.0.0":"{{first}}"} }
+            """, CustomDefinition.Json)!, null, default);
         var groupHash = await Put("group-only", "1.0.0");
-        await store.SaveAsync("group-only", new(tenant, [owner], [group], false, false, null, "1.0.0", new() { ["1.0.0"] = groupHash }), null, default);
+        await store.SaveAsync("group-only", new(tenant, [owner], [group], false, false, new("1.0.0", groupHash)), null, default);
         var hiddenHash = await Put("hidden-release", "1.0.0");
-        await store.SaveAsync("hidden-release", new(tenant, [owner], [], true, true, null, "1.0.0", new() { ["1.0.0"] = hiddenHash }), null, default);
-        var draftHash = await Put("draft-only", "1.0.0");
-        await store.SaveAsync("draft-only", new(tenant, [owner], [], true, false, new("1.0.0", draftHash), null, []), null, default);
+        await store.SaveAsync("hidden-release", new(tenant, [owner], [], true, true, new("1.0.0", hiddenHash)), null, default);
         // A preexisting custom publication must not replace a built-in that shares its ID.
         var collision = await Put("modelcontext-utils", "1.0.0");
-        await store.SaveAsync("modelcontext-utils", new(tenant, [owner], [], true, false, null, "1.0.0", new() { ["1.0.0"] = collision }), null, default);
+        await store.SaveAsync("modelcontext-utils", new(tenant, [owner], [], true, false, new("1.0.0", collision)), null, default);
 
         await using var host = await Fixture.StartAsync(forwardScheme: true, customStore: store,
             overrides: new() { ["ConnectionStrings:CustomMcp"] = "UseDevelopmentStorage=true" });
@@ -64,15 +66,19 @@ public sealed partial class BridgeTests
         using var rejected = await host.McpAsync(Base + path, wrapped, "server/discover");
         Assert.Equal(HttpStatusCode.NotFound, rejected.StatusCode);
 
-        var (manifest, etag) = (await store.GetAsync(ownerOnly, default))!.Value;
-        await store.SaveAsync(ownerOnly, manifest with
-        {
-            Current = "1.1.0", Draft = null, Releases = new(manifest.Releases) { ["1.1.0"] = next },
-        }, etag, default);
+        var editor = Base + CustomHosting.ContentEditor;
+        var editorToken = await ReadWrapped(await host.TokenAsync("default", Exchange(host.Jwt(DefaultApp, Spa), editor)));
+        var update = Result(await ReadRpc(await host.McpAsync(editor, editorToken, "tools/call", "update_custom_mcp",
+            parameters: Tool("update_custom_mcp", new { id = ownerOnly, description = new string('x', 99) + "😀more" }))));
+        Assert.False(IsError(update), update.GetRawText());
         var updated = await ReadCatalog();
         Assert.Equal(new[] { origin + "/group-only", origin + path }, CustomUrls(updated));
-        Assert.Equal("1.1.0", updated[origin + path].GetProperty("version").GetString());
+        Assert.Equal("1.0.0", updated[origin + path].GetProperty("version").GetString());
         Assert.Equal(new string('x', 99) + "😀", updated[origin + path].GetProperty("description").GetString());
+        Assert.Equal(iconUrl, Assert.Single(updated[origin + path].GetProperty("icons").EnumerateArray()).GetProperty("src").GetString());
+        var migrated = JsonSerializer.SerializeToElement((await store.GetAsync(ownerOnly, default))!.Value.Manifest, CustomDefinition.Json);
+        Assert.Equal("1.0.0", migrated.GetProperty("active").GetProperty("version").GetString());
+        foreach (var obsolete in new[] { "current", "releases", "draft" }) Assert.False(migrated.TryGetProperty(obsolete, out _));
 
         Task<string> Put(string id, string version) => store.PutDefinitionAsync(id, version, new(new()
         {
@@ -107,7 +113,7 @@ public sealed partial class BridgeTests
     }
 
     [Fact]
-    public async Task CustomEditorsPublishFrozenVersionsAtOneStableUrlAndReadsUseTheExactDynamicsAudience()
+    public async Task CustomEditorsEditOneStableUrlAndReadsUseTheExactDynamicsAudience()
     {
         const string dynamics = "https://contoso.crm4.dynamics.com/api/data/v9.2/accounts";
         const string sharePoint = "https://contoso.sharepoint.com/sites/project/Shared%20Documents/report.csv";
@@ -166,20 +172,8 @@ public sealed partial class BridgeTests
         foreach (var reserved in new[] { "modelcontext-utils", "openai-images", "oauth", "v0.1", "custom", "custom-mcp-editor" })
             Assert.True((await RpcTool(editor, editorialToken, "create_custom_mcp", new { id = reserved })).GetProperty("isError").GetBoolean());
         var created = await Tool(editor, editorialToken, "create_custom_mcp", new { id = name, title = "Sales" });
-        Assert.Equal("1.0.0", created.GetProperty("version").GetString());
-        using var draftUnavailable = await host.McpAsync(release, releaseToken, "server/discover");
-        Assert.Equal(HttpStatusCode.NotFound, draftUnavailable.StatusCode);
-
-        var definition = new
-        {
-            serverInfo = new { name, version = "1.0.0", title = "Sales" }, prompts = Array.Empty<object>(),
-            resources = new[] { new { uri = dynamics, name = "accounts", mimeType = "application/json" } }, resourceTemplates = Array.Empty<object>(),
-        };
-        var saved = await Tool(editor, editorialToken, "save_custom_mcp_draft", new { id = name, etag = ETag(created), definition });
-        var stale = await RpcTool(editor, editorialToken, "publish_custom_mcp_version", new { id = name, etag = ETag(created) });
-        Assert.True(stale.GetProperty("isError").GetBoolean());
-        var publish = await Tool(editor, editorialToken, "publish_custom_mcp_version", new { id = name, etag = ETag(saved) });
-        Assert.Equal(release, publish.GetProperty("url").GetString());
+        Assert.Equal(release, created.GetProperty("url").GetString());
+        await Tool(editor, editorialToken, "add_custom_mcp_resource", new { id = name, uri = dynamics, name = "accounts", mimeType = "application/json" });
         var discovered = (await ReadRpc(await host.McpAsync(release, releaseToken, "server/discover"))).GetProperty("result");
         Assert.Equal("1.0.0", Version(discovered));
         Assert.DoesNotContain("\"tools\"", discovered.GetProperty("capabilities").GetRawText());
@@ -215,39 +209,28 @@ public sealed partial class BridgeTests
         Assert.Contains("delegated access", consent.GetProperty("error").GetRawText());
         Assert.Equal(4, upstreamCalls);
 
-        var publishedState = await Tool(editor, editorialToken, "get_custom_mcp_draft", new { id = name });
-        var forked = await Tool(editor, editorialToken, "fork_custom_mcp_version", new { id = name, fromVersion = "1.0.0", version = "1.1.0", etag = ETag(publishedState) });
-        Assert.Equal("1.0.0", await CurrentVersion());
-        var second = await Tool(editor, editorialToken, "publish_custom_mcp_version", new { id = name, etag = ETag(forked) });
-        Assert.Equal(release, second.GetProperty("url").GetString());
-        Assert.Equal("1.1.0", await CurrentVersion());
-        var manifest = (await store.GetAsync(name, default))!.Value.Manifest;
-        Assert.Equal("1.1.0", manifest.Current);
-        Assert.Equal("1.0.0", (await store.ReadAsync(name, manifest.Releases["1.0.0"], default))!.ServerInfo.Version);
+        await Tool(editor, editorialToken, "update_custom_mcp", new { id = name, title = "Sales updated" });
+        var live = Result(await ReadRpc(await host.McpAsync(release, releaseToken, "server/discover")));
+        Assert.Equal("1.0.0", Version(live));
+        Assert.Equal("Sales updated", live.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo").GetProperty("title").GetString());
 
-        var access = await Tool(security, securityToken, "get_custom_mcp_access", new { id = name });
         var group = Guid.NewGuid();
         var member = host.Entra.Jwt(DefaultApp, Spa, user: Guid.NewGuid().ToString(), groups: [group.ToString()]);
         var memberToken = await Token(release, member);
         var memberEditorToken = await Token(editor, member);
         var denied = await host.McpAsync(release, memberToken, "server/discover");
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
-        await Tool(security, securityToken, "set_custom_mcp_access", new { id = name, etag = ETag(access), owners = new[] { User }, groups = new[] { group }, tenantVisible = false, hidden = false });
+        await Tool(security, securityToken, "add_custom_mcp_group", new { id = name, groupId = group });
         Assert.True((await ReadRpc(await host.McpAsync(release, memberToken, "server/discover"))).TryGetProperty("result", out _));
-        var visible = await Tool(editor, memberEditorToken, "list_custom_mcps", new { });
-        var listed = Assert.Single(visible.EnumerateArray());
+        Assert.Empty((await Tool(editor, memberEditorToken, "list_owned_custom_mcps", new { })).EnumerateArray());
+        var listed = Assert.Single((await Tool(editor, editorialToken, "list_owned_custom_mcps", new { })).EnumerateArray());
         Assert.Equal(release, listed.GetProperty("url").GetString());
-        Assert.Equal("1.1.0", listed.GetProperty("current").GetString());
-        var history = listed.GetProperty("releases").EnumerateArray().ToArray();
-        Assert.Equal(new[] { "1.0.0", "1.1.0" }, history.Select(item => item.GetProperty("version").GetString()));
-        Assert.All(history, item => Assert.False(item.TryGetProperty("url", out _)));
-        Assert.DoesNotContain("owners", visible.GetRawText());
-        Assert.True((await RpcTool(editor, memberEditorToken, "get_custom_mcp_draft", new { id = name })).GetProperty("isError").GetBoolean());
-        access = await Tool(security, securityToken, "get_custom_mcp_access", new { id = name });
-        await Tool(security, securityToken, "set_custom_mcp_access", new { id = name, etag = ETag(access), owners = new[] { User }, groups = Array.Empty<Guid>(), tenantVisible = false, hidden = false });
+        Assert.True(listed.GetProperty("hidden").GetBoolean());
+        Assert.DoesNotContain("owners", listed.GetRawText());
+        Assert.True(IsError(await RpcTool(editor, memberEditorToken, "get_custom_mcp", new { id = name })));
+        await Tool(security, securityToken, "remove_custom_mcp_group", new { id = name, groupId = group });
         Assert.Equal(HttpStatusCode.NotFound, (await host.McpAsync(release, memberToken, "server/discover")).StatusCode);
 
-        async Task<string?> CurrentVersion() => Version((await ReadRpc(await host.McpAsync(release, releaseToken, "server/discover"))).GetProperty("result"));
         static string? Version(JsonElement result) => result.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo")
             .GetProperty("version").GetString();
         async Task<JsonElement> RpcTool(string endpoint, string token, string tool, object arguments) =>
@@ -258,7 +241,6 @@ public sealed partial class BridgeTests
             Assert.False(result.TryGetProperty("isError", out var error) && error.GetBoolean(), result.GetRawText());
             return result.GetProperty("structuredContent");
         }
-        static string ETag(JsonElement value) => value.GetProperty("etag").GetString()!;
     }
 
     [Theory]
@@ -317,6 +299,13 @@ public sealed partial class BridgeTests
         {
             if (_manifests.GetValueOrDefault(id).ETag != expectedETag) throw new CustomMcpConflict();
             _manifests[id] = (manifest, (++_revision).ToString());
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteAsync(string id, string expectedETag, CancellationToken ct)
+        {
+            if (_manifests.GetValueOrDefault(id).ETag != expectedETag) throw new CustomMcpConflict();
+            _manifests.Remove(id);
             return Task.CompletedTask;
         }
     }

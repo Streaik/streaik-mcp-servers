@@ -25,7 +25,7 @@ public sealed record CustomDefinition(Implementation ServerInfo, string? Instruc
     public void Validate(string id, string version)
     {
         if (!IsId(id) || !IsVersion(version) || ServerInfo?.Name != id || ServerInfo.Version != version)
-            throw new ArgumentException("The server name and version must match the draft. Use a lowercase URL-safe name and a numeric version (e.g. 1.0.0).");
+            throw new ArgumentException("The definition must match its server ID and MCP protocol metadata version.");
         if (Prompts is null || Resources is null || ResourceTemplates is null || Prompts.Length + Resources.Length + ResourceTemplates.Length > 500 ||
             !Unique(Prompts.Select(item => item?.Template?.Name)) || !Unique(Resources.Select(item => item?.Uri)) ||
             !Unique(ResourceTemplates.Select(item => item?.UriTemplate)))
@@ -39,13 +39,23 @@ public sealed record CustomDefinition(Implementation ServerInfo, string? Instruc
     private static bool Unique(IEnumerable<string?> keys) => keys.All(key => !string.IsNullOrWhiteSpace(key)) && keys.Distinct(StringComparer.Ordinal).Count() == keys.Count();
 }
 
-// A single manifest is the compare-and-swap boundary for access, the draft, and the published version map.
-// Definition blobs are content-addressed; a losing write can only leave an unreferenced blob, never publish it.
+// The manifest is the compare-and-swap boundary for the active definition and policy.
+// The old draft member is ignored; only formerly live definitions are carried forward.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 public sealed record CustomManifest(Guid TenantId, Guid[] Owners, Guid[] Groups, bool TenantVisible, bool Hidden,
-    CustomRevision? Draft, string? Current, Dictionary<string, string> Releases)
+    CustomRevision? Active)
 {
-    internal CustomRevision? GetCurrentRelease() => Current is { } version && CustomDefinition.IsVersion(version) &&
-        Releases is not null && Releases.TryGetValue(version, out var hash) && CustomDefinition.IsHash(hash) ? new(version, hash) : null;
+    // These are manifest-format compatibility fields, not an editor versioning workflow.
+    [JsonInclude] internal string? Current { get; init; }
+    [JsonInclude] internal Dictionary<string, string>? Releases { get; init; }
+
+    internal CustomRevision? GetActive()
+    {
+        var revision = Active ?? (Current is { } version && Releases?.TryGetValue(version, out var hash) == true ? new(version, hash) : null);
+        return revision is not null && CustomDefinition.IsVersion(revision.Version) && CustomDefinition.IsHash(revision.Hash) ? revision : null;
+    }
+
+    internal CustomManifest WithActive(CustomRevision active) => this with { Active = active, Current = null, Releases = null };
 
     internal bool IsOwner(Guid tenant, Guid user) => tenant != Guid.Empty && user != Guid.Empty && TenantId == tenant && Owners.Contains(user);
     internal bool CanRead(Guid tenant, Guid user, IReadOnlySet<Guid> groups) => tenant != Guid.Empty && user != Guid.Empty && TenantId == tenant &&
@@ -61,6 +71,7 @@ public interface ICustomMcpStore
     Task<CustomDefinition?> ReadAsync(string id, string hash, CancellationToken ct);
     Task<string> PutDefinitionAsync(string id, string version, CustomDefinition definition, CancellationToken ct);
     Task SaveAsync(string id, CustomManifest manifest, string? expectedETag, CancellationToken ct);
+    Task DeleteAsync(string id, string expectedETag, CancellationToken ct);
 }
 
 public sealed class CustomMcpConflict() : Exception("The MCP was changed or created by another request. Read it again before retrying.");

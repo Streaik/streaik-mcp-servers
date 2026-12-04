@@ -20,13 +20,18 @@ internal static class CustomMcpEntra
         app.MapStreaikCustomMcp(McpOAuth.Policy, new Uri(settings.BaseUrl), endpoint => endpoint.WithMetadata(
             (Func<HttpContext, McpResource?>)(context => settings.CustomResource(context.Request.Path.Value ?? ""))), "StreaikMcp");
 
-        app.MapGet(EntraProfiles.ResourceMetadata + settings.Prefix + "/{id}", (string id, HttpContext context) =>
-            context.Request.Path.Value == EntraProfiles.ResourceMetadata + settings.Prefix + "/" + id &&
-            settings.CustomResource("/" + id) is { } resource ? Results.Json(new
+        var metadataBase = EntraProfiles.ResourceMetadata + settings.Prefix;
+        IResult Metadata(HttpContext context, string path) =>
+            context.Request.Path.Value == metadataBase + path && settings.CustomResource(path) is { } resource ? Results.Json(new
             {
                 resource = resource.Url, authorization_servers = new[] { settings.Issuer(resource.Profile) },
                 scopes_supported = new[] { resource.Profile.Scope }, bearer_methods_supported = new[] { "header" },
-            }) : Results.NotFound()).AllowAnonymous().RequireCors("StreaikMcp");
+            }) : Results.NotFound();
+
+        app.MapGet(metadataBase + "/{id}", (string id, HttpContext context) => Metadata(context, "/" + id))
+            .AllowAnonymous().RequireCors("StreaikMcp");
+        foreach (var path in new[] { CustomHosting.ContentEditor, CustomHosting.SecurityEditor })
+            app.MapGet(metadataBase + path, (HttpContext context) => Metadata(context, path)).AllowAnonymous().RequireCors("StreaikMcp");
     }
 
     private sealed class CustomEntraAccess(IHttpContextAccessor accessor, IEntraTokens tokens) : ICustomWebAccess

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
@@ -26,7 +27,7 @@ public interface ICustomMcpResourceReader
 public sealed class CustomMcpRoutes(IEnumerable<string> reservedIds)
 {
     private readonly HashSet<string> _reserved = reservedIds.Concat([
-        "custom", "oauth", "v0.1", CustomHosting.ContentEditor[1..], CustomHosting.SecurityEditor[1..],
+        "custom", "oauth", "v0.1", "custom-mcp-editor", "custom-mcp-security-editor",
     ]).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     internal bool IsServerId(string? id) => CustomDefinition.IsId(id) && !_reserved.Contains(id!);
@@ -49,13 +50,15 @@ public sealed class CustomMcpRoutes(IEnumerable<string> reservedIds)
 
 public static class CustomHosting
 {
-    public const string ContentEditor = "/custom-mcp-editor";
-    public const string SecurityEditor = "/custom-mcp-security-editor";
+    // Use the already reserved /custom namespace so new management URLs cannot take over a live custom ID.
+    public const string ContentEditor = "/custom/editor";
+    public const string SecurityEditor = "/custom/security";
     private const string ServerRoute = "/{id:streaikCustomMcpId}";
 
     public static IServiceCollection AddStreaikCustomMcp(this IServiceCollection services, CustomMcpRoutes routes)
     {
         services.AddHttpContextAccessor();
+        services.AddDataProtection();
         services.AddSingleton(routes);
         services.Configure<RouteOptions>(options => options.SetParameterPolicy<CustomMcpRoutes.Constraint>("streaikCustomMcpId"));
         services.TryAddScoped<CustomEditors>();
@@ -69,7 +72,7 @@ public static class CustomHosting
         var origin = baseUri.AbsoluteUri.TrimEnd('/');
         var serverEndpoint = app.MapStreaikMcpTransport(ServerRoute, (context, session, _) =>
         {
-            ConfigureRelease(session, (CustomDefinition)context.Items[typeof(CustomDefinition)]!);
+            ConfigureDefinition(session, (CustomDefinition)context.Items[typeof(CustomDefinition)]!);
             return Task.CompletedTask;
         }, authorizationPolicy, corsPolicy, CustomDiscovery.ReadAsync);
         configureAuthentication?.Invoke(serverEndpoint);
@@ -91,19 +94,19 @@ public static class CustomHosting
             };
         });
 
-        void MapEditor(string path, string title, bool security)
+        void MapEditor(string path, string id, string title, string description, params Type[] toolTypes)
         {
-            var id = path[1..];
             var server = JsonSerializer.SerializeToElement(new Dictionary<string, object>
             {
                 ["$schema"] = McpDiscovery.ServerSchema, ["name"] = id, ["title"] = title,
-                ["description"] = security ? "Manage owners and visibility of custom MCP servers." : "Find, edit and publish custom MCP servers.",
+                ["description"] = description,
                 ["version"] = CustomDefinition.InitialVersion, ["remotes"] = new[] { new { type = "streamable-http" } },
             });
+            var tools = CustomEditorTools.Create(toolTypes);
             var endpoint = app.MapStreaikMcpTransport(path, server, session =>
             {
                 session.ServerInfo = new() { Name = id, Title = title, Version = CustomDefinition.InitialVersion };
-                session.ToolCollection = CustomEditorTools.Create(security);
+                session.ToolCollection = tools;
             }, authorizationPolicy, corsPolicy).WithMetadata(new CustomEditorTools.EditorOrigin(origin));
             configureAuthentication?.Invoke(endpoint);
             endpoint.Add(builder =>
@@ -118,11 +121,13 @@ public static class CustomHosting
             });
         }
 
-        MapEditor(ContentEditor, "Custom MCP Editor", false);
-        MapEditor(SecurityEditor, "Custom MCP Security Editor", true);
+        MapEditor(ContentEditor, "modelcontext-editor", "ModelContext Editor", "Edit the content of custom MCP servers you own.",
+            typeof(CustomContentTools), typeof(CustomPromptTools), typeof(CustomResourceTools));
+        MapEditor(SecurityEditor, "modelcontext-security", "ModelContext Security", "Manage connection and discovery policies for custom MCP servers you own.",
+            typeof(CustomSecurityTools));
     }
 
-    internal static void ConfigureRelease(McpServerOptions session, CustomDefinition definition)
+    internal static void ConfigureDefinition(McpServerOptions session, CustomDefinition definition)
     {
         session.ServerInfo = definition.ServerInfo;
         session.ServerInstructions = definition.Instructions;

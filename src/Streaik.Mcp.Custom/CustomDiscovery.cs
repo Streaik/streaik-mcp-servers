@@ -30,11 +30,11 @@ internal static class CustomDiscovery
         try
         {
             // Listing is public; the manifest's owner/group/tenant ACL still controls connections.
-            if (await store.GetAsync(id, ct) is not { Manifest: { Hidden: false } manifest } || manifest.GetCurrentRelease() is not { } release)
+            if (await store.GetAsync(id, ct) is not { Manifest: { Hidden: false } manifest } || manifest.GetActive() is not { } active)
                 return null;
 
-            var definition = await store.ReadAsync(id, release.Hash, ct);
-            definition?.Validate(id, release.Version);
+            var definition = await store.ReadAsync(id, active.Hash, ct);
+            definition?.Validate(id, active.Version);
             return definition?.ServerInfo;
         }
         catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException)

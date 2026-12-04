@@ -23,7 +23,7 @@ public sealed class CustomBlobStore(BlobContainerClient container) : ICustomMcpS
 
     public async IAsyncEnumerable<string> ListAsync([EnumeratorCancellation] CancellationToken ct)
     {
-        // List directories, not immutable definitions, so adding releases doesn't slow down discovery.
+        // List directories, not content-addressed definition blobs.
         await using var pages = container.GetBlobsByHierarchyAsync(BlobTraits.None, BlobStates.None, delimiter: "/", prefix: Prefix, cancellationToken: ct)
             .AsPages().GetAsyncEnumerator(ct);
         while (true)
@@ -58,6 +58,20 @@ public sealed class CustomBlobStore(BlobContainerClient container) : ICustomMcpS
         if (bytes.Length > CustomDefinition.MaxBytes) throw new ArgumentException("The MCP manifest is larger than 512 KiB.");
         try { await UploadAsync(Manifest(id), bytes, expectedETag, ct); }
         catch (RequestFailedException error) when (ConditionFailed(error))
+        { throw new CustomMcpConflict(); }
+    }
+
+    public async Task DeleteAsync(string id, string expectedETag, CancellationToken ct)
+    {
+        // Removing the manifest disconnects the MCP atomically. Do not delete definition blobs:
+        // they may still be read by an in-flight request or reused by a concurrent create.
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
+        try
+        {
+            await container.GetBlobClient(Manifest(id)).DeleteAsync(DeleteSnapshotsOption.IncludeSnapshots,
+                new BlobRequestConditions { IfMatch = new ETag(expectedETag) }, ct);
+        }
+        catch (RequestFailedException error) when (ConditionFailed(error) || error.Status == 404)
         { throw new CustomMcpConflict(); }
     }
 
