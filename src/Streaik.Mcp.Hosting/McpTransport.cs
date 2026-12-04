@@ -15,6 +15,14 @@ public static class McpTransport
     public const string ProtocolVersion = "2026-07-28";
     public const string VersionHeader = "Mcp-Protocol-Version";
 
+    public static IServiceCollection AddStreaikMcpBrowserCors(this IServiceCollection services, string policyName,
+        string[] origins, bool allowAnyOrigin = false) => services.AddCors(options => options.AddPolicy(policyName, policy =>
+    {
+        if (allowAnyOrigin) policy.AllowAnyOrigin();
+        else policy.WithOrigins(origins);
+        policy.WithMethods("GET", "POST").AllowAnyHeader().WithExposedHeaders(VersionHeader, "WWW-Authenticate");
+    }));
+
     public static IMcpServerBuilder AddStreaikMcpTransport(this IServiceCollection services) =>
         services.AddMcpServer(options => options.ProtocolVersion = ProtocolVersion)
             .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, ct) =>
