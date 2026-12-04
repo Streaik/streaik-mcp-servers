@@ -44,6 +44,9 @@ public static class MicrosoftGraphTools
         ["microsoft-security"] = [typeof(GraphAudit)],
         ["microsoft-licensing"] = [typeof(GraphLicensing)],
         ["microsoft-my-authentication-methods"] = [typeof(GraphAuthenticationMethodsMe)],
+        ["microsoft-authentication-methods"] = [typeof(GraphAuthenticationMethodsAdmin)],
+        ["microsoft-copilot"] = [typeof(GraphCopilot)],
+        ["microsoft-copilot-sharepoint"] = [typeof(GraphCopilotSharePointRetrieval)],
         ["microsoft-outlook-automatic-replies"] = [typeof(GraphOutlookAutomaticReplies)],
         ["microsoft-outlook-calendar"] = [typeof(GraphOutlookCalendar)],
         ["microsoft-outlook-calendar-groups"] = [typeof(GraphOutlookCalendarGroups)],
@@ -118,7 +121,23 @@ public static class MicrosoftGraphTools
             AllowedDelegatedMailWrite(method, path) || AllowedDirectoryWrite(method, path) || AllowedTeamsWrite(method, path) ||
             AllowedPlannerWrite(method, path) || AllowedDeviceWrite(method, path) || AllowedProfileCardWrite(method, path) ||
             AllowedSearchConfigurationWrite(method, path) || AllowedTaxonomyWrite(method, path) || AllowedBookingsWrite(method, path) ||
-            AllowedPurviewWrite(method, path);
+            AllowedPurviewWrite(method, path) || AllowedAuthenticationWrite(method, path) || AllowedCopilotPost(method, path);
+
+        private static bool AllowedAuthenticationWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
+        {
+            ("POST", ["", "beta", "users", { Length: > 0 }, "authentication", "emailMethods" or "phoneMethods" or "temporaryAccessPassMethods"]) => true,
+            ("PATCH", ["", "beta", "users", { Length: > 0 }, "authentication", "phoneMethods", { Length: > 0 }]) => true,
+            ("POST", ["", "beta", "users", { Length: > 0 }, "authentication", "phoneMethods", { Length: > 0 }, "enableSmsSignIn" or "disableSmsSignIn"]) => true,
+            ("POST", ["", "beta", "users", { Length: > 0 }, "authentication", "passwordMethods", { Length: > 0 }, "resetPassword"]) => true,
+            ("DELETE", ["", "beta", "users", { Length: > 0 }, "authentication", "emailMethods" or "phoneMethods" or "fido2Methods" or
+                "softwareOathMethods" or "temporaryAccessPassMethods" or "windowsHelloForBusinessMethods" or "platformCredentialMethods" or
+                "microsoftAuthenticatorMethods", { Length: > 0 }]) => true,
+            _ => false,
+        };
+
+        private static bool AllowedCopilotPost(HttpMethod method, string path) => method == HttpMethod.Post &&
+            (path is "/beta/copilot/conversations" or "/beta/copilot/retrieval" or "/beta/copilot/search" ||
+                path.Split('/') is ["", "beta", "copilot", "conversations", { Length: > 0 }, "chatOverStream"]);
 
         private static bool AllowedPurviewWrite(HttpMethod method, string path) => (method.Method, path.Split('/')) switch
         {

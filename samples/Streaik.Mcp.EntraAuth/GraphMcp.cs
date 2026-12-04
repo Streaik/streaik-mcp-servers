@@ -76,7 +76,8 @@ internal sealed class GraphMcp
 
         var content = await request.Services!.GetRequiredService<GraphReads>().ReadAsync(uri, input, match.MimeType, ct,
             allowReportDownload: _entry.Id == "microsoft-reports",
-            scopeRegistrationToMe: _entry.Id == "microsoft-my-authentication-methods" && uri.AbsolutePath == GraphReads.RegistrationPath);
+            scopeRegistrationToMe: (_entry.Id is "microsoft-my-authentication-methods" or "microsoft-my-security") &&
+                uri.AbsolutePath == GraphReads.RegistrationPath);
         return new() { Contents = [content] };
     }
 

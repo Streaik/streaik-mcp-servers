@@ -57,11 +57,14 @@ internal static class ToolElicitation
     }
 
     // Pass the same resolved name or ID that the delete will use. Never take a new target from the reply.
-    internal static void ConfirmDelete(this RequestContext<CallToolRequestParams> context, string target, CancellationToken ct, string? stateSuffix = null)
+    internal static void ConfirmDelete(this RequestContext<CallToolRequestParams> context, string target, CancellationToken ct,
+        string? stateSuffix = null, string? targetDescription = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(target);
         const string field = "confirmation";
-        var values = context.ElicitForm("confirmDelete", $"Type the exact name or ID to confirm deletion: {target}", new()
+        var message = targetDescription is null ? $"Type the exact name or ID to confirm deletion: {target}"
+            : $"Type the exact name or ID to confirm deletion of {targetDescription}: {target}";
+        var values = context.ElicitForm("confirmDelete", message, new()
         {
             Properties = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>
             {

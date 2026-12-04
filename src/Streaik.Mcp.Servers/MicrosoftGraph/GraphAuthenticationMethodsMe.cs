@@ -1,10 +1,8 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Net.Http.Json;
-using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using static Streaik.Mcp.Servers.MicrosoftGraph.GraphAuthenticationMethods;
 
 namespace Streaik.Mcp.Servers.MicrosoftGraph;
 
@@ -101,29 +99,11 @@ internal static class GraphAuthenticationMethodsMe
         [Description("Authentication method id.")] string methodId,
         RequestContext<CallToolRequestParams> requestContext, CancellationToken cancellationToken = default) => Run(requestContext, () =>
     {
-        var segment = methodType.Trim('/').ToLowerInvariant() switch
-        {
-            "emailmethods" => "emailMethods",
-            "phonemethods" => "phoneMethods",
-            "fido2methods" => "fido2Methods",
-            "softwareoathmethods" => "softwareOathMethods",
-            "temporaryaccesspassmethods" => "temporaryAccessPassMethods",
-            "windowshelloforbusinessmethods" => "windowsHelloForBusinessMethods",
-            "platformcredentialmethods" => "platformCredentialMethods",
-            "microsoftauthenticatormethods" => "microsoftAuthenticatorMethods",
-            _ => throw new ValidationException("This authentication method type is not supported for deletion."),
-        };
+        var segment = DeleteMethodSegment(methodType);
         var path = $"{Root}{segment}/{Segment(methodId)}";
         requestContext.ConfirmDelete(methodId, cancellationToken, requestContext.ElicitationStateSuffix(targetId: path));
         return (HttpMethod.Delete, path, null);
     }, cancellationToken);
-
-    private static string Segment(string id)
-    {
-        GraphToolSupport.ValidateId(id);
-        if (id.IndexOfAny(['/', '\\', '%', '?', '#']) >= 0) throw new ValidationException("Invalid authentication method ID.");
-        return Uri.EscapeDataString(id);
-    }
 
     private static object PhoneBody(AddPhoneInput input)
     {
@@ -131,22 +111,6 @@ internal static class GraphAuthenticationMethodsMe
         ArgumentException.ThrowIfNullOrWhiteSpace(input.PhoneType);
         return new { phoneNumber = input.PhoneNumber, phoneType = input.PhoneType };
     }
-
-    private static Task<CallToolResult> Run(RequestContext<CallToolRequestParams> context,
-        Func<(HttpMethod Method, string Path, object? Body)> prepare, CancellationToken ct) => GraphToolSupport.WithExceptionCheck(async () =>
-    {
-        var (method, path, body) = prepare();
-        var client = await context.Services!.GetRequiredService<GraphToolSession>().GetHttpAsync(ct);
-        using var request = new HttpRequestMessage(method, MicrosoftGraphTools.Origin + "/beta/" + path);
-        if (body is not null) request.Content = JsonContent.Create(body);
-        using var response = await client.SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode) throw new GraphToolException(GraphToolSupport.GraphFailure((int)response.StatusCode));
-        var text = await response.Content.ReadAsStringAsync(ct);
-        var result = string.IsNullOrWhiteSpace(text)
-            ? JsonSerializer.SerializeToElement(new { method = method.Method, path, status = (int)response.StatusCode, message = "Operation completed successfully." })
-            : JsonSerializer.Deserialize<JsonElement>(text);
-        return new() { StructuredContent = result };
-    });
 
     [Description("Input for adding an email authentication method for the current user.")]
     private sealed class AddEmailInput

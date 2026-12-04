@@ -37,7 +37,7 @@ public sealed partial class BridgeTests
     }
 
     [Fact]
-    public async Task All37AliasesServeTheSameFixedMcpWithoutSharingOAuthTokensOrAppearingInDiscovery()
+    public async Task AllAliasesServeTheSameFixedMcpWithoutSharingOAuthTokensOrAppearingInDiscovery()
     {
         const string prefix = "/team/mcp";
         const string marker = "net.streaik/entra-protected-remotes";
@@ -57,7 +57,7 @@ public sealed partial class BridgeTests
             .ToDictionary(server => server.GetProperty("remotes")[0].GetProperty("url").GetString()!);
 
         var migrations = McpCatalog.Servers.Values.Where(entry => entry.CanonicalPath != "/" + entry.Id).ToArray();
-        Assert.Equal(37, migrations.Length);
+        Assert.Equal(39, migrations.Length);
         var todo = McpCatalog.Servers["microsoft-todo"];
         Assert.Equal("/microsoft-todo", Assert.Single(todo.RoutePaths));
         var defaultAssertion = host.Jwt(DefaultApp, Spa);
