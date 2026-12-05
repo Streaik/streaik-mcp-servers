@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Streaik.Decoders;
 using Streaik.Mcp.Hosting;
 
 namespace Streaik.Mcp.Custom;
@@ -136,9 +137,9 @@ public static class CustomWebResources
             var actual = headers.ContentType?.MediaType;
             var suggested = MediaTypeHeaderValue.TryParse(hint, out var type) ? type.MediaType?.ToLowerInvariant() : null;
             if (actual is not null && !actual.Equals(Binary, StringComparison.OrdinalIgnoreCase)) return actual;
-            if (suggested is "application/pdf" or "text/plain" or "text/markdown" or "text/x-markdown" || ResourceReadPage.IsCsv(suggested)) return suggested!;
+            if (DocumentMediaTypes.IsFileType(suggested) || suggested is "text/plain" or "text/markdown" or "text/x-markdown" || ResourceReadPage.IsCsv(suggested)) return suggested!;
+            if (PublicWebResources.DocumentMediaType(headers, uri) is { } document) return document;
             var name = (headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName)?.Trim('"') ?? uri.AbsolutePath;
-            if (name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return "application/pdf";
             if (name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase)) return "text/markdown";
             if (name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) return "text/plain";
             return actual ?? suggested ?? Binary;

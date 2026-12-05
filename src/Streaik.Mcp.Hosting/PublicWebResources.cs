@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Decoders;
 
 namespace Streaik.Mcp.Hosting;
 
@@ -74,7 +75,8 @@ public static class PublicWebResources
                 throw new McpProtocolException("The upstream resource was not found.", McpErrorCode.ResourceNotFound);
             if (!response.IsSuccessStatusCode) throw Failure($"The public resource returned HTTP {(int)response.StatusCode}.");
             var bytes = await ReadBytesAsync(response.Content, MaxBytes, limit.Token);
-            var mime = CsvMediaType(response.Content.Headers, uri) ?? response.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
+            var mime = CsvMediaType(response.Content.Headers, uri) ?? DocumentMediaType(response.Content.Headers, uri) ??
+                response.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
             return new() { Contents = [BlobResourceContents.FromBytes(bytes, input, mime)] };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { throw Failure("The resource read timed out."); }
@@ -118,6 +120,12 @@ public static class PublicWebResources
             name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
             return new MediaTypeHeaderValue("text/csv") { CharSet = type?.CharSet }.ToString();
         return null;
+    }
+
+    public static string? DocumentMediaType(HttpContentHeaders headers, Uri uri)
+    {
+        var name = (headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName)?.Trim('"') ?? Uri.UnescapeDataString(uri.AbsolutePath);
+        return DocumentMediaTypes.InferFromFileName(headers.ContentType?.ToString(), name);
     }
 
     public static SocketsHttpHandler CreateHandler() => new()

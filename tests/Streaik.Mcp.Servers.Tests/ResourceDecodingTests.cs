@@ -19,7 +19,7 @@ using DocumentDecoder = Streaik.Decoders.DocumentDecoder;
 
 namespace Streaik.Mcp.Servers.Tests;
 
-public sealed class ResourceDecodingTests
+public sealed partial class ResourceDecodingTests
 {
     private const string BundleUri = "test://fixtures/bundle";
     private const string PdfUri = "test://fixtures/paper.pdf";
@@ -164,7 +164,7 @@ public sealed class ResourceDecodingTests
         BlobResourceContents[] blobs =
         [
             Blob("image", "image/png", "Opaque binary"),
-            Blob("outlook", "application/vnd.ms-outlook", "Unsupported format"),
+            Blob("outlook", "application/vnd.ms-outlook", "Malformed Outlook file"),
             Blob("malformed.pdf", "application/pdf", "Not a PDF"),
             Blob("invalid.json", "application/json", "{oops}"),
             Blob("blank", "text/plain", "  "),
@@ -201,13 +201,17 @@ public sealed class ResourceDecodingTests
     }
 
     [Fact]
-    public void SharedDecoderSupportsOnlyThePortedMediaTypes()
+    public void SharedDecoderSupportsOnlyTheDocumentedMediaTypes()
     {
         string[] mediaTypes =
         [
             "application/csv", "application/json", "application/pdf", "application/rtf", "application/vnd.sdmx.data+csv",
             "application/x-rtf", "application/xhtml+xml", "application/xml", "message/rfc822", "text/csv", "text/html",
             "text/markdown", "text/plain", "text/rtf", "text/tab-separated-values", "text/xml",
+            "application/epub+zip", "application/vnd.ms-outlook", "application/x-msg",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-word.document.macroenabled.12",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel.sheet.macroenabled.12",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.ms-powerpoint.presentation.macroenabled.12",
         ];
         Assert.Equal(mediaTypes.Order(StringComparer.Ordinal), DocumentDecoder.Default.SupportedMediaTypes.Order(StringComparer.Ordinal));
     }

@@ -4,6 +4,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Streaik.Decoders;
+using Streaik.Mcp.Hosting;
 
 namespace Streaik.Mcp.Servers.MicrosoftGraph;
 
@@ -86,8 +88,7 @@ internal sealed class GraphWorkspaceContent(GraphToolSession session, DelegatedF
         if (Property(item, "folder").ValueKind == JsonValueKind.Object)
             return await ReadFolderAsync($"/v1.0/drives/{Segment(drive)}/items/{Segment(itemId)}/children", input, ct);
         if (Property(item, "file").ValueKind != JsonValueKind.Object) throw NotFound();
-        var mime = Value(Property(item, "file"), "mimeType") ?? "application/octet-stream";
-        if (Value(item, "name")?.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) == true) mime = "text/csv";
+        var mime = DriveMediaType(item);
         return Blob(input, mime, await files.DownloadDriveFileAsync(drive, itemId, await session.GetTokenAsync(ct), ct, Limit));
     }
 
@@ -156,15 +157,23 @@ internal sealed class GraphWorkspaceContent(GraphToolSession session, DelegatedF
         if (parts is ["", _, "drives", var drive, "items", var item, "content"] && uri.Query.Length == 0)
         {
             var details = await GetJsonAsync(uri.AbsolutePath[..^"/content".Length], ct);
-            var mime = Value(details, "name")?.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) == true ? "text/csv"
-                : Value(Property(details, "file"), "mimeType") ?? "application/octet-stream";
+            var mime = DriveMediaType(details);
             return (mime,
                 await files.DownloadDriveFileAsync(Uri.UnescapeDataString(drive), Uri.UnescapeDataString(item), await session.GetTokenAsync(ct), ct, Limit));
         }
         using var response = await (await session.GetHttpAsync(ct)).GetAsync(uri, ct);
         if (response.StatusCode == HttpStatusCode.NotFound) throw NotFound();
         if (!response.IsSuccessStatusCode) throw new GraphToolException(GraphToolSupport.GraphFailure((int)response.StatusCode));
-        return (response.Content.Headers.ContentType?.ToString() ?? "application/json", await ImageInputs.ReadBoundedAsync(response.Content, Limit, ct));
+        var type = PublicWebResources.DocumentMediaType(response.Content.Headers, uri) ?? response.Content.Headers.ContentType?.ToString() ?? "application/json";
+        return (type, await ImageInputs.ReadBoundedAsync(response.Content, Limit, ct));
+    }
+
+    private static string DriveMediaType(JsonElement item)
+    {
+        var name = Value(item, "name");
+        var mime = Value(Property(item, "file"), "mimeType");
+        return name?.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) == true ? "text/csv"
+            : DocumentMediaTypes.InferFromFileName(mime, name) ?? mime ?? "application/octet-stream";
     }
 
     private static ReadResourceResult Blob(string input, string mime, byte[] bytes) => new()
