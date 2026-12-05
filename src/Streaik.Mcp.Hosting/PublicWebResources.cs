@@ -18,6 +18,16 @@ public static class PublicWebResources
     public static void AddServices(IServiceCollection services) => services.AddHttpClient(ClientName, client => client.Timeout = TimeSpan.FromSeconds(20))
         .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(CreateHandler);
 
+    /// <summary>Reads only a source approved by the server, preserving the URI requested by the client.</summary>
+    public static McpRequestHandler<ReadResourceRequestParams, ReadResourceResult> CreateScopedReader(Func<Uri, Uri?> resolveSource)
+        => (request, ct) =>
+        {
+            var input = request.Params?.Uri;
+            var source = resolveSource(RequirePublicUrl(input))
+                ?? throw new McpProtocolException("The resource URL must match a resource or template listed by this MCP server.", McpErrorCode.InvalidParams);
+            return ReadAsync(request.Services!.GetRequiredService<IHttpClientFactory>(), source, input!, ct);
+        };
+
     public static void ConfigureFallback(McpServerOptions session, Func<Uri, bool> ownsSource)
     {
         var handlers = session.Handlers ??= new();

@@ -42,6 +42,11 @@ public static class McpHosting
         ["anthropic-vaults"] = AnthropicServer("vaults", typeof(AnthropicVaults)),
         ["github-rest-countries"] = new(_ => RestCountries.CreateTools(), Complete: RestCountries.Complete),
         ["modelcontext-utils"] = new(_ => ModelContextUtils.CreateTools()),
+        ["modelcontext-documentation"] = AdvertisedResourceServer("modelcontext-documentation"),
+        ["nederlandwereldwijd"] = AdvertisedResourceServer("nederlandwereldwijd"),
+        ["zorgkaartnederland"] = AdvertisedResourceServer("zorgkaartnederland"),
+        ["tenderned"] = AdvertisedResourceServer("tenderned"),
+        ["zorginzicht"] = AdvertisedResourceServer("zorginzicht"),
         ["agenttools"] = new(_ => LocalToolSupport.CreateTools(typeof(AgentTools))),
         ["http"] = new(_ => LocalToolSupport.CreateTools(typeof(HttpTools))),
         ["calcasa"] = new(_ => LocalToolSupport.CreateTools(typeof(HttpTools)), ReadResource: HttpTools.ReadCalcasaAsync,
@@ -271,6 +276,9 @@ public static class McpHosting
 
     private static ServerDefinition AnthropicServer(string resource, Type tools) => new(_ => LocalToolSupport.CreateTools(tools),
         "anthropic", AnthropicApi.Host, ReadResource: AnthropicResources.Reader(resource));
+
+    private static ServerDefinition AdvertisedResourceServer(string id) => new(
+        ReadResource: AdvertisedPublicResources.CreateReader(McpCatalog.Servers[id]), PublicWebFallback: false);
 
     private static ServerDefinition ResourceServer(string host, string[] paths, PublicDataResources.ApiKey? key = null)
         => new(Provider: key?.Provider, ProviderHost: host, HeaderOnly: key is not null,
