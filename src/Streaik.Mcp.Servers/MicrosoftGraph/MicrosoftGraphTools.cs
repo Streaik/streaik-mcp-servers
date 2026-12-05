@@ -6,6 +6,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Streaik.Mcp.Servers.OpenXml;
+using Streaik.Mcp.Servers.OpenXml.ClosedXml;
 
 namespace Streaik.Mcp.Servers.MicrosoftGraph;
 
@@ -76,6 +77,7 @@ public static class MicrosoftGraphTools
         ["microsoft-bookings"] = [typeof(GraphBookings)],
         ["onedrive-skills-editor"] = [typeof(OneDriveSkillsEditor)],
         ["onedrive-memory"] = [typeof(OneDriveMemory)],
+        ["github-closedxml"] = [typeof(ClosedXmlTools)],
         ["sharepoint"] = [typeof(SharePointSearch)],
     }.ToDictionary(entry => entry.Key, entry => entry.Value.SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static))
         .Where(method => method.IsDefined(typeof(McpServerToolAttribute))).ToArray(), StringComparer.Ordinal);

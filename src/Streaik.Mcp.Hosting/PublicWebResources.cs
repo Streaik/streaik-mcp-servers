@@ -71,11 +71,16 @@ public static class PublicWebResources
         catch (Exception ex) when (ex is HttpRequestException or IOException) { throw Failure("The public resource could not be read."); }
     }
 
+    public static Uri RequirePublicUrl(string? input)
+    {
+        if (!TryHttps(input, out var uri) || IsDelegatedHost(uri.IdnHost))
+            throw new McpProtocolException("This URL is not supported by the public resource reader.", McpErrorCode.InvalidParams);
+        return uri;
+    }
+
     public static async Task<HttpResponseMessage> GetPublicAsync(HttpClient client, Uri uri, CancellationToken ct)
     {
-        if (!TryHttps(uri.OriginalString, out _) || IsDelegatedHost(uri.IdnHost))
-            throw new McpProtocolException("This URL is not supported by the public resource reader.", McpErrorCode.InvalidParams);
-
+        RequirePublicUrl(uri.OriginalString);
         for (var redirects = 0; ; redirects++)
         {
             // The named client has no cookie jar, proxy, ambient credentials, or request-header forwarding.

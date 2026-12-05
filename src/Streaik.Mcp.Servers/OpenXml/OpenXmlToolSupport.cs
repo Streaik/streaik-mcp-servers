@@ -54,6 +54,9 @@ internal static class OpenXmlToolSupport
 
 internal sealed class OpenXmlFiles(DelegatedFiles files, string token)
 {
+    internal Task<(string Name, string Mime, byte[] Bytes)> ReadDriveFileAsync(string url, CancellationToken ct) =>
+        files.ReadOutlookFileAsync(url, DelegatedFiles.OfficeFileLimit, token, ct);
+
     internal async Task<(OfficeWriteTarget Item, BinaryData Contents)> DownloadOfficeDocumentAsync(string url, CancellationToken ct)
     {
         var target = await files.ResolveOfficeTargetAsync(url, token, ct);

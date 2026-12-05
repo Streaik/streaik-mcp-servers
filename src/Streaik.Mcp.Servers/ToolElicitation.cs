@@ -10,6 +10,18 @@ internal static class ToolElicitation
     internal static IDictionary<string, JsonElement>? ElicitForm(this RequestContext<CallToolRequestParams> context,
         string key, string message, ElicitRequestParams.RequestSchema schema, CancellationToken ct, string? stateSuffix = null)
     {
+        var result = context.ElicitFormResult(key, message, schema, ct, stateSuffix);
+        return result?.Action switch
+        {
+            "decline" => throw new ToolElicitationException("The user declined the request."),
+            "cancel" => throw new ToolElicitationException("The user cancelled the request."),
+            _ => result?.Content,
+        };
+    }
+
+    internal static ElicitResult? ElicitFormResult(this RequestContext<CallToolRequestParams> context,
+        string key, string message, ElicitRequestParams.RequestSchema schema, CancellationToken ct, string? stateSuffix = null)
+    {
         ct.ThrowIfCancellationRequested();
         var call = context.Params!;
         var state = $"elicit:{call.Name}:{key}{stateSuffix}";
@@ -22,13 +34,12 @@ internal static class ToolElicitation
             try { result = response.Deserialize(InputResponse.ElicitResultJsonTypeInfo); }
             catch (JsonException) { throw InvalidResponse(); }
 
-            if (result?.Action == "decline") throw new ToolElicitationException("The user declined the request.");
-            if (result?.Action == "cancel") throw new ToolElicitationException("The user cancelled the request.");
+            if (result is { Action: "decline" or "cancel" }) return result;
             if (result is not { Action: "accept", Content: { } values } ||
                 schema.Required?.Any(name => !values.ContainsKey(name)) == true ||
                 values.Keys.Any(name => !schema.Properties.ContainsKey(name)))
                 throw InvalidResponse();
-            return values;
+            return result;
         }
 
         // The SDK exposes the current request's advertised capabilities here for the stateless protocol.
