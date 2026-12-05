@@ -2,6 +2,8 @@
   <PropertyGroup><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Streaik.Mcp.Hosting/Streaik.Mcp.Hosting.csproj" />
+    <ProjectReference Include="../Streaik.Mcp.Resources/Streaik.Mcp.Resources.csproj" />
+    <ProjectReference Include="../../../streaik-decoders/src/Streaik.Decoders/Streaik.Decoders.csproj" />
     <InternalsVisibleTo Include="Streaik.Mcp.EntraAuth.Tests" />
   </ItemGroup>
 </Project>

@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
+// Preserve the namespace used by existing MCP server hosts.
 namespace Streaik.Mcp.Hosting;
 
 /// <summary>Optional resources/read metadata. Providers can interpret the opaque cursor and page structured output themselves.</summary>

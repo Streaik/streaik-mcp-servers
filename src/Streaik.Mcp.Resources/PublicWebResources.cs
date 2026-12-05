@@ -8,6 +8,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Streaik.Decoders;
 
+// Preserve the namespace used by existing MCP server hosts.
 namespace Streaik.Mcp.Hosting;
 
 /// <summary>Credential-free resource reads, separate from provider and delegated clients.</summary>

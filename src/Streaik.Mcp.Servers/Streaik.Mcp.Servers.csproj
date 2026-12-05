@@ -17,6 +17,7 @@
     <PackageReference Include="Microsoft.Graph.Beta" Version="6.12.0-preview" />
     <PackageReference Include="NJsonSchema" Version="11.6.2" />
     <ProjectReference Include="../Streaik.Mcp.Hosting/Streaik.Mcp.Hosting.csproj" />
+    <ProjectReference Include="../Streaik.Mcp.Resources/Streaik.Mcp.Resources.csproj" />
     <PackageReference Include="RESTCountries.NET" Version="3.6.1" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />

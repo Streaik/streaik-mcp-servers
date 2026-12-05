@@ -7,6 +7,5 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
-    <ProjectReference Include="../../../streaik-decoders/src/Streaik.Decoders/Streaik.Decoders.csproj" />
   </ItemGroup>
 </Project>
