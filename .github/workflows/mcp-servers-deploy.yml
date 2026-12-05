@@ -25,6 +25,7 @@ jobs:
           set -e
           for repo in \
             streaik-mcp-catalog \
+            streaik-decoders \
             streaik-providers \
             streaik-catalog \
             streaik-openai \

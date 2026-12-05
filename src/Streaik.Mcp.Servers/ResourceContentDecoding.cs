@@ -6,29 +6,23 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers.Content;
+using DocumentDecoder = Streaik.Decoders.DocumentDecoder;
+using DocumentText = Streaik.Decoders.DocumentText;
 
 namespace Streaik.Mcp.Servers;
 
 internal sealed class ResourceContentDecoding(IEnumerable<IContentDecoder> decoders, ILogger<ResourceContentDecoding> logger)
 {
-    internal const int MaxBlobBytes = 8 * 1024 * 1024;
+    internal const int MaxBlobBytes = DocumentDecoder.MaxInputBytes;
     private const int MaxEncodedBytes = ((MaxBlobBytes + 2) / 3) * 4;
-    // Later registrations can override a built-in for one media type without affecting its other types.
-    private readonly Dictionary<string, IContentDecoder> _decoders = decoders
-        .SelectMany(decoder => decoder.MediaTypes.Select(type => (Type: type, Decoder: decoder)))
-        .GroupBy(item => item.Type, StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(group => group.Key, group => group.Last().Decoder, StringComparer.OrdinalIgnoreCase);
+    private readonly DocumentDecoder _decoder = decoders.Any()
+        ? new(decoders.Select(decoder => new HostDecoderAdapter(decoder)))
+        : DocumentDecoder.Default;
 
     internal static void AddServices(IServiceCollection services)
     {
         services.TryAddScoped<ResourceContentDecoding>();
-        services.TryAddSingleton<IPdfResourceTextExtractor, PdfContentDecoder>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, PdfContentDecoder>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, RtfContentDecoder>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, HtmlContentDecoder>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, JsonContentDecoder>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, TextContentDecoder>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IContentDecoder, EmlContentDecoder>());
+        services.TryAddSingleton<IPdfResourceTextExtractor>(static _ => new PdfResourceTextExtractor());
     }
 
     internal static McpRequestHandler<ReadResourceRequestParams, ReadResourceResult> Filter(
@@ -64,23 +58,17 @@ internal sealed class ResourceContentDecoding(IEnumerable<IContentDecoder> decod
         };
     }
 
-    private async ValueTask<DecodedContent?> TryDecodeAsync(BlobResourceContents blob, CancellationToken ct)
+    private async ValueTask<Streaik.Decoders.DecodedContent?> TryDecodeAsync(BlobResourceContents blob, CancellationToken ct)
     {
         if (!MediaTypeHeaderValue.TryParse(blob.MimeType, out var mediaType) || mediaType.MediaType is not { } type ||
-            !_decoders.TryGetValue(type, out var decoder) || IsMcpAppHtml(type, mediaType)) return null;
+            !_decoder.Supports(mediaType) || IsMcpAppHtml(type, mediaType)) return null;
 
         // The SDK's Blob holds Base64 bytes, not the underlying document.
         if (blob.Blob.Length is 0 or > MaxEncodedBytes) return null;
 
         try
         {
-            var data = blob.DecodedData;
-            if (data.Length is 0 or > MaxBlobBytes) return null;
-
-            var decoded = await decoder.DecodeAsync(data, mediaType, ct);
-            ct.ThrowIfCancellationRequested();
-            return decoded is { Text.Length: <= DocumentText.MaxCharacters } && !string.IsNullOrWhiteSpace(decoded.Text)
-                ? decoded : null;
+            return await _decoder.DecodeAsync(blob.DecodedData, mediaType, ct);
         }
         catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException))
         {
@@ -94,4 +82,22 @@ internal sealed class ResourceContentDecoding(IEnumerable<IContentDecoder> decod
         type.Equals("text/html", StringComparison.OrdinalIgnoreCase) && mediaType.Parameters.Any(parameter =>
             parameter.Name.Equals("profile", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(parameter.Value?.Trim('"'), "mcp-app", StringComparison.OrdinalIgnoreCase));
+
+    // Keep existing MCP host registrations working without a dependency from the decoder package to MCP.
+    private sealed class HostDecoderAdapter(IContentDecoder decoder) : Streaik.Decoders.IContentDecoder
+    {
+        public IReadOnlyList<string> MediaTypes => decoder.MediaTypes;
+
+        public async ValueTask<Streaik.Decoders.DecodedContent?> DecodeAsync(ReadOnlyMemory<byte> data, MediaTypeHeaderValue contentType,
+            CancellationToken cancellationToken) =>
+            await decoder.DecodeAsync(data, contentType, cancellationToken) is { } result ? new(result.Text, result.MimeType) : null;
+    }
+
+    private sealed class PdfResourceTextExtractor : IPdfResourceTextExtractor
+    {
+        private const int MaxPagedCharacters = 2 * 1024 * 1024;
+
+        public string? Extract(ReadOnlyMemory<byte> data, CancellationToken cancellationToken) =>
+            DocumentText.ExtractPdf(data, MaxPagedCharacters, cancellationToken);
+    }
 }

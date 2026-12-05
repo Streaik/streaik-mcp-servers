@@ -15,6 +15,7 @@ using Streaik.Mcp.Servers.MicrosoftGraph;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
 using UglyToad.PdfPig.Writer;
+using DocumentDecoder = Streaik.Decoders.DocumentDecoder;
 
 namespace Streaik.Mcp.Servers.Tests;
 
@@ -200,18 +201,38 @@ public sealed class ResourceDecodingTests
     }
 
     [Fact]
-    public async Task BuiltInDecodersObserveCancellation()
+    public void SharedDecoderSupportsOnlyThePortedMediaTypes()
     {
-        await using var host = await StartAsync(new ReadResourceResult());
-        using var scope = host.Services.CreateScope();
+        string[] mediaTypes =
+        [
+            "application/csv", "application/json", "application/pdf", "application/rtf", "application/vnd.sdmx.data+csv",
+            "application/x-rtf", "application/xhtml+xml", "application/xml", "message/rfc822", "text/csv", "text/html",
+            "text/markdown", "text/plain", "text/rtf", "text/tab-separated-values", "text/xml",
+        ];
+        Assert.Equal(mediaTypes.Order(StringComparer.Ordinal), DocumentDecoder.Default.SupportedMediaTypes.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task SharedDecoderObservesCancellation()
+    {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        foreach (var decoder in scope.ServiceProvider.GetServices<IContentDecoder>())
-        {
-            var mediaType = MediaTypeHeaderValue.Parse(decoder.MediaTypes[0]);
+        foreach (var mediaType in DocumentDecoder.Default.SupportedMediaTypes)
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-                await decoder.DecodeAsync("placeholder"u8.ToArray(), mediaType, cts.Token));
-        }
+                await DocumentDecoder.Default.TryDecodeAsync("placeholder"u8.ToArray(), mediaType, cts.Token));
+    }
+
+    [Fact]
+    public async Task SharedDecoderAcceptsMimeParametersAndReturnsNullOnFailure()
+    {
+        var decoder = DocumentDecoder.Default;
+        var decoded = await decoder.TryDecodeAsync(new byte[] { 0x63, 0x61, 0x66, 0xE9 }, "text/plain; charset=iso-8859-1");
+        Assert.NotNull(decoded);
+        Assert.Equal("text/plain", decoded.MimeType);
+        Assert.Equal("café", decoded.Text);
+        Assert.Null(await decoder.TryDecodeAsync("{oops}"u8.ToArray(), "application/json"));
+        Assert.Null(await decoder.TryDecodeAsync("not supported"u8.ToArray(), "text/yaml"));
+        Assert.Null(await decoder.TryDecodeAsync("invalid MIME type"u8.ToArray(), "text/"));
     }
 
     private sealed class FixtureDecoder : IContentDecoder

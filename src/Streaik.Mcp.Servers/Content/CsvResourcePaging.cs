@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Text;
 using CsvHelper;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Streaik.Decoders;
 using Streaik.Mcp.Hosting;
 
 namespace Streaik.Mcp.Servers.Content;
@@ -10,6 +12,7 @@ namespace Streaik.Mcp.Servers.Content;
 internal static class CsvResourcePaging
 {
     private const int MaxBytes = ResourceContentDecoding.MaxBlobBytes;
+    private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly CsvReaderOptions Options = new()
     {
         HasHeader = false, SkipEmptyLines = false, IncludeValuesInExceptions = false,
@@ -35,10 +38,10 @@ internal static class CsvResourcePaging
                     await DocumentText.ReadAsync(bytes, contentType.CharSet, MaxBytes, ct),
                 _ => null,
             };
-            if (source is null || source.Length > MaxBytes || DocumentText.Utf8.GetByteCount(source) > MaxBytes)
+            if (source is null || source.Length > MaxBytes || Utf8.GetByteCount(source) > MaxBytes)
                 throw Invalid("The CSV exceeds the supported resource size.");
 
-            return Slice(result, content, contentType.MediaType!, DocumentText.Utf8.GetBytes(source), offset, page.Limit ?? 100, ct);
+            return Slice(result, content, contentType.MediaType!, Utf8.GetBytes(source), offset, page.Limit ?? 100, ct);
         }
         catch (CsvFormatException) { throw Invalid("The CSV resource could not be parsed."); }
         catch (Exception ex) when (ex is ArgumentException or FormatException or NotSupportedException)
@@ -66,7 +69,7 @@ internal static class CsvResourcePaging
             if (recordEnd < source.Length && source[recordEnd] == '\r') recordEnd++;
             if (recordEnd < source.Length && source[recordEnd] == '\n') recordEnd++;
             if (row == offset) start = end = recordStart;
-            var size = DocumentText.Utf8.GetCharCount(source.AsSpan(end, recordEnd - end));
+            var size = Utf8.GetCharCount(source.AsSpan(end, recordEnd - end));
             if (size > ResourceReadPage.MaxTextPageCharacters - characters)
             {
                 if (row == offset) throw Invalid("A CSV record exceeds the supported page size.");
@@ -87,7 +90,7 @@ internal static class CsvResourcePaging
         }
         return new()
         {
-            Contents = [new TextResourceContents { Uri = content.Uri, MimeType = mime, Text = DocumentText.Utf8.GetString(source.AsSpan(start, end - start)), Meta = metadata }],
+            Contents = [new TextResourceContents { Uri = content.Uri, MimeType = mime, Text = Utf8.GetString(source.AsSpan(start, end - start)), Meta = metadata }],
             Meta = result.Meta?.DeepClone().AsObject(), CacheScope = result.CacheScope, TimeToLive = result.TimeToLive,
         };
     }

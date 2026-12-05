@@ -2,7 +2,7 @@ using System.Net.Http.Headers;
 
 namespace Streaik.Mcp.Servers.Content;
 
-/// <summary>Converts bytes of a supported media type to text without depending on the MCP protocol.</summary>
+/// <summary>Lets an MCP host override decoding for the specified media types.</summary>
 public interface IContentDecoder
 {
     /// <summary>Media types without parameters, matched case-insensitively.</summary>
