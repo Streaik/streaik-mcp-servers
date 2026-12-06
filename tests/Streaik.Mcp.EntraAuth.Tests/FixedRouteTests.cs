@@ -171,7 +171,17 @@ public sealed partial class BridgeTests
             Assert.True(remotes.TryGetValue(Base + canonical, out var advertised), canonical);
             if (alias != canonical) Assert.DoesNotContain(Base + alias, remotes.Keys);
             Assert.Equal(protectedRoute, advertised.TryGetProperty("_meta", out var meta));
-            if (protectedRoute) Assert.Equal(Base + canonical, Assert.Single(meta.GetProperty(marker).EnumerateArray()).GetString());
+            if (protectedRoute)
+            {
+                Assert.Equal(Base + canonical, Assert.Single(meta.GetProperty(marker).EnumerateArray()).GetString());
+                var hint = meta.GetProperty("io.modelcontextprotocol.registry/publisher-provided").GetProperty("authentication");
+                var origin = new Uri(Base).GetLeftPart(UriPartial.Authority);
+                Assert.Equal("oauth2", hint.GetProperty("type").GetString());
+                Assert.Equal("authorization_code", hint.GetProperty("flow").GetString());
+                Assert.Equal(Base + canonical, hint.GetProperty("resource").GetString());
+                Assert.Equal(origin + EntraProfiles.ResourceMetadata + prefix + canonical, hint.GetProperty("resourceMetadataUrl").GetString());
+                Assert.Equal(origin + EntraProfiles.IssuerMetadata + prefix + "/oauth/" + profile, hint.GetProperty("discoveryUrl").GetString());
+            }
 
             JsonElement? canonicalResult = null;
             foreach (var path in new[] { canonical, alias }.Distinct())
@@ -184,7 +194,7 @@ public sealed partial class BridgeTests
                 if (protectedRoute)
                 {
                     Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
-                    Assert.Equal($"resource_metadata=\"{new Uri(Base).GetLeftPart(UriPartial.Authority)}{metadataPath}\"",
+                    Assert.Equal($"resource_metadata=\"{new Uri(Base).GetLeftPart(UriPartial.Authority)}{metadataPath}\", scope=\"{scope}\"",
                         Assert.Single(anonymous.Headers.WwwAuthenticate).Parameter);
                     var metadata = await host.Client.GetFromJsonAsync<JsonElement>(metadataPath);
                     Assert.Equal(endpoint, metadata.GetProperty("resource").GetString());

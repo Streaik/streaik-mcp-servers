@@ -156,7 +156,7 @@ public sealed partial class BridgeTests
         var releaseToken = await Token(release, identity);
         using var unauthenticated = await host.McpAsync(release, method: "server/discover");
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
-        Assert.Equal($"Bearer resource_metadata=\"https://tools.example.test{metadataPath}/{name}\"", unauthenticated.Headers.WwwAuthenticate.ToString());
+        Assert.Equal($"Bearer resource_metadata=\"https://tools.example.test{metadataPath}/{name}\", scope=\"{LegacyAudience}/access_as_user\"", unauthenticated.Headers.WwwAuthenticate.ToString());
         var metadata = await host.Client.GetFromJsonAsync<JsonElement>($"{metadataPath}/{name}");
         Assert.Equal(release, metadata.GetProperty("resource").GetString());
         Assert.Equal(Base + "/oauth/default", metadata.GetProperty("authorization_servers")[0].GetString());

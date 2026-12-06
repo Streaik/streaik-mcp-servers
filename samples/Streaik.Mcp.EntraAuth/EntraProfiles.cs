@@ -124,6 +124,7 @@ internal sealed class EntraProfiles
         ? new(Profiles["default"], BaseUrl + path, Origin + ResourceMetadata + Prefix + path, null, Custom: true) : null;
 
     internal string Issuer(EntraProfile profile) => BaseUrl + profile.Route;
+    internal string IssuerMetadataUrl(EntraProfile profile) => Origin + IssuerMetadata + Prefix + profile.Route;
     internal string Callback(EntraProfile profile) => Issuer(profile) + "/callback";
 
     private static EntraProfile ReadProfile(string name, IConfigurationSection app, IConfigurationSection options, string? fallbackScope = null)

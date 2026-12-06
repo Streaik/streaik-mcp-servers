@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Primitives;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers;
 using Streaik.Mcp.Servers.MicrosoftGraph;
 using Streaik.Mcp.Servers.Simplicate;
@@ -82,6 +83,7 @@ internal static class McpOAuth
                 grant_types_supported = profile.ExchangeClients.Count > 0 ? new[] { CodeGrant, ExchangeGrant } : new[] { CodeGrant },
                 code_challenge_methods_supported = new[] { "S256" },
                 token_endpoint_auth_methods_supported = new[] { "none" },
+                authorization_response_iss_parameter_supported = true,
             })).RequireCors("StreaikMcp");
 
             app.MapGet(profile.Route + "/authorize", (HttpContext context, OAuthTransactions store) => Authorize(context, settings, profile, store));
@@ -89,6 +91,13 @@ internal static class McpOAuth
             app.MapPost(profile.Route + "/token", (HttpContext context, OAuthTransactions store, IEntraTokens entra, WrappedTokens wrappers) =>
                 TokenAsync(context, settings, profile, store, entra, wrappers)).RequireCors("StreaikMcp");
         }
+    }
+
+    internal static void MapEntraMcpDiscovery(this WebApplication app, EntraProfiles? settings)
+    {
+        app.MapStreaikMcpDiscovery(settings is null ? null : Policy, path =>
+            settings is not null && (settings.ResourcesByPath.GetValueOrDefault(path) ?? settings.CustomResource(path)) is { } resource
+                ? new McpDiscovery.OAuthHint(resource.Url, resource.MetadataUrl, settings.IssuerMetadataUrl(resource.Profile)) : null);
     }
 
     private static IResult Authorize(HttpContext context, EntraProfiles settings, EntraProfile profile, OAuthTransactions store)
@@ -102,14 +111,17 @@ internal static class McpOAuth
         var state = One(query["state"], 1024);
         var challenge = One(query["code_challenge"], 43);
         var resource = FindResource(settings, profile, query["resource"]);
-        if (state is null || One(query["response_type"], 20) != "code" || One(query["code_challenge_method"], 5) != "S256" || !Pkce(challenge, 43, 43) ||
-            resource is null || (query.ContainsKey("scope") && One(query["scope"], 2048) != profile.Scope))
-            return Error("invalid_request");
+        if (state is null) return Error("invalid_request");
+        string? error = One(query["response_type"], 20) != "code" ? "unsupported_response_type" :
+            One(query["code_challenge_method"], 5) != "S256" || !Pkce(challenge, 43, 43) ? "invalid_request" :
+            resource is null ? "invalid_target" :
+            query.ContainsKey("scope") && One(query["scope"], 2048) != profile.Scope ? "invalid_scope" : null;
+        if (error is not null) return AuthorizationResponse(redirect, state, settings.Issuer(profile), "error", error);
 
         var upstreamState = Nonce();
         var browser = Nonce();
         var verifier = Nonce();
-        store.Add(upstreamState, new PendingAuthorization(resource.Url, client, redirect, state, challenge!, verifier, browser), TimeSpan.FromMinutes(5));
+        store.Add(upstreamState, new PendingAuthorization(resource!.Url, client, redirect, state, challenge!, verifier, browser), TimeSpan.FromMinutes(5));
         context.Response.Cookies.Append(CookieName(upstreamState), browser, Cookie(settings, profile));
         return Results.Redirect(QueryHelpers.AddQueryString(profile.Authority + "/oauth2/v2.0/authorize", new Dictionary<string, string?>
         {
@@ -133,14 +145,16 @@ internal static class McpOAuth
         context.Response.Cookies.Delete(CookieName(state!), cookie);
         var code = One(query["code"], 8192);
         if (query.ContainsKey("error") || code is null)
-            return Results.Redirect(QueryHelpers.AddQueryString(authorization.Redirect, new Dictionary<string, string?>
-            { ["error"] = "access_denied", ["state"] = authorization.State }));
+            return AuthorizationResponse(authorization.Redirect, authorization.State, settings.Issuer(profile), "error", "access_denied");
 
         var bridgeCode = Nonce();
         store.Add(bridgeCode, new PendingCode(authorization, code), TimeSpan.FromMinutes(2));
-        return Results.Redirect(QueryHelpers.AddQueryString(authorization.Redirect, new Dictionary<string, string?>
-        { ["code"] = bridgeCode, ["state"] = authorization.State }));
+        return AuthorizationResponse(authorization.Redirect, authorization.State, settings.Issuer(profile), "code", bridgeCode);
     }
+
+    private static IResult AuthorizationResponse(string redirect, string state, string issuer, string key, string value) =>
+        Results.Redirect(QueryHelpers.AddQueryString(redirect, new Dictionary<string, string?>
+        { [key] = value, ["state"] = state, ["iss"] = issuer }));
 
     private static async Task<IResult> TokenAsync(HttpContext context, EntraProfiles settings, EntraProfile profile,
         OAuthTransactions store, IEntraTokens entra, WrappedTokens wrappers)

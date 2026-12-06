@@ -179,13 +179,15 @@ internal sealed class McpBearerHandler(IOptionsMonitor<AuthenticationSchemeOptio
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
 
-    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
     {
         Response.StatusCode = StatusCodes.Status401Unauthorized;
         Response.Headers.CacheControl = "no-store";
         if (GetResource(Context) is { } resource)
-            Response.Headers.WWWAuthenticate = $"Bearer resource_metadata=\"{resource.MetadataUrl}\"";
-        return Task.CompletedTask;
+        {
+            var error = (await HandleAuthenticateOnceAsync()).Failure is not null ? ", error=\"invalid_token\"" : "";
+            Response.Headers.WWWAuthenticate = $"Bearer resource_metadata=\"{resource.MetadataUrl}\", scope=\"{resource.Profile.Scope}\"{error}";
+        }
     }
 
     private static McpResource? GetResource(HttpContext context) => context.GetEndpoint()?.Metadata.GetMetadata<McpResource>() ??

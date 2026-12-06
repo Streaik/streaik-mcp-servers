@@ -68,7 +68,9 @@ public sealed partial class BridgeTests
                 Assert.Equal("access_token", tokenInput.Name);
                 Assert.True(tokenInput.Value.GetProperty("isSecret").GetBoolean());
                 Assert.False(tokenInput.Value.TryGetProperty("default", out _));
-                Assert.Equal(endpoint, server.GetProperty("_meta").GetProperty(marker)[0].GetString());
+                var meta = server.GetProperty("_meta");
+                Assert.Equal(endpoint, meta.GetProperty(marker)[0].GetString());
+                Assert.Equal(origin == Base, meta.TryGetProperty("io.modelcontextprotocol.registry/publisher-provided", out _));
             }
             var anonymous = servers[origin + "/modelcontext-utils"];
             Assert.False(anonymous.TryGetProperty("_meta", out _));
@@ -276,7 +278,7 @@ public sealed partial class BridgeTests
         var unauthenticated = await host.McpAsync(Images);
         var metadataUrl = "https://tools.example.test/.well-known/oauth-protected-resource/team/mcp/google-images";
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
-        Assert.Equal($"Bearer resource_metadata=\"{metadataUrl}\"", unauthenticated.Headers.WwwAuthenticate.Single().ToString());
+        Assert.Equal($"Bearer resource_metadata=\"{metadataUrl}\", scope=\"api://{ImagesApp}/access_as_user\"", unauthenticated.Headers.WwwAuthenticate.Single().ToString());
         var metadata = await host.Client.GetFromJsonAsync<JsonElement>(new Uri(metadataUrl).AbsolutePath);
         Assert.Equal(Images, metadata.GetProperty("resource").GetString());
         Assert.Equal(Base + "/oauth/images", metadata.GetProperty("authorization_servers")[0].GetString());
@@ -324,6 +326,59 @@ public sealed partial class BridgeTests
     }
 
     [Fact]
+    public async Task PreRegisteredMcpClientDiscoversAuthorizesAndCallsGraphWithoutTokenExchange()
+    {
+        using var graph = new ToolGraphStub(call =>
+        {
+            Assert.Equal("/beta/me/messages", call.Uri.AbsolutePath);
+            Assert.Equal("downstream-token", call.Bearer);
+            return GraphJson(new { value = new[] { new { id = "message-1", subject = "Quarterly report" } } });
+        });
+        await using var host = await Fixture.StartAsync(graphTools: graph);
+        using var rejected = await host.McpAsync(Mail, method: "server/discover");
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        var bearer = Assert.Single(rejected.Headers.WwwAuthenticate);
+        Assert.Equal("Bearer", bearer.Scheme);
+        var parameters = bearer.Parameter!.Split(", ").Select(item => item.Split('=', 2))
+            .ToDictionary(parts => parts[0], parts => parts[1].Trim('"'));
+        var resourceMetadata = await host.Client.GetFromJsonAsync<JsonElement>(new Uri(parameters["resource_metadata"]).AbsolutePath);
+        var resource = resourceMetadata.GetProperty("resource").GetString()!;
+        Assert.Equal(Mail, resource);
+        var issuer = new Uri(Assert.Single(resourceMetadata.GetProperty("authorization_servers").EnumerateArray()).GetString()!);
+        var metadata = await host.Client.GetFromJsonAsync<JsonElement>("/.well-known/oauth-authorization-server" + issuer.AbsolutePath);
+        Assert.Equal(issuer.AbsoluteUri, metadata.GetProperty("issuer").GetString());
+        Assert.Equal("S256", Assert.Single(metadata.GetProperty("code_challenge_methods_supported").EnumerateArray()).GetString());
+        var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        var authorize = new Uri(metadata.GetProperty("authorization_endpoint").GetString()!).AbsolutePath;
+        var request = new Dictionary<string, string?>
+        {
+            ["client_id"] = "test-client", ["redirect_uri"] = Redirect, ["state"] = "independent-client-state",
+            ["response_type"] = "code", ["code_challenge_method"] = "S256", ["resource"] = resource,
+            ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))),
+            ["scope"] = parameters["scope"],
+        };
+        using var authorization = await host.Client.GetAsync(QueryHelpers.AddQueryString(authorize, request));
+        var entraRequest = QueryHelpers.ParseQuery(authorization.Headers.Location!.Query);
+        var callback = QueryHelpers.AddQueryString(new Uri(entraRequest["redirect_uri"].ToString()).AbsolutePath,
+            new Dictionary<string, string?> { ["code"] = "from-entra", ["state"] = entraRequest["state"].ToString() });
+        using var response = await host.Client.SendAsync(WithCookie(callback, authorization.Headers.GetValues("Set-Cookie").Single().Split(';')[0]));
+        var returned = QueryHelpers.ParseQuery(response.Headers.Location!.Query);
+        Assert.Equal(request["state"], returned["state"].ToString());
+        Assert.Equal(issuer.AbsoluteUri, returned["iss"].ToString());
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code", ["client_id"] = "test-client", ["redirect_uri"] = Redirect,
+            ["resource"] = resource, ["code"] = returned["code"].ToString(), ["code_verifier"] = verifier,
+        });
+        using var issued = await host.Client.PostAsync(new Uri(metadata.GetProperty("token_endpoint").GetString()!).AbsolutePath, form);
+        var token = await ReadWrapped(issued);
+        var result = await GraphCall(host, resource, token, "graph_outlook_mail_search", new { query = "quarterly" });
+        Assert.Equal("Quarterly report", result.GetProperty("structuredContent").GetProperty("value")[0].GetProperty("subject").GetString());
+        Assert.Equal("on_behalf_of", host.Entra.LastForm["requested_token_use"].ToString());
+        Assert.Single(graph.Calls);
+    }
+
+    [Fact]
     public async Task AuthorizationCodeCorrelatesBrowserAndBindsRedirectClientPkceAndResource()
     {
         await using var host = await Fixture.StartAsync();
@@ -337,6 +392,11 @@ public sealed partial class BridgeTests
         };
         Assert.Equal(HttpStatusCode.BadRequest, (await host.Client.GetAsync(QueryHelpers.AddQueryString(authorize, query))).StatusCode);
         query["redirect_uri"] = Redirect;
+        query["scope"] = "unknown";
+        using var badScope = await host.Client.GetAsync(QueryHelpers.AddQueryString(authorize, query));
+        Assert.Equal(HttpStatusCode.Redirect, badScope.StatusCode);
+        Assert.Equal("invalid_scope", QueryHelpers.ParseQuery(badScope.Headers.Location!.Query)["error"].ToString());
+        query.Remove("scope");
         var start = await host.Client.GetAsync(QueryHelpers.AddQueryString(authorize, query));
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
         var upstream = QueryHelpers.ParseQuery(start.Headers.Location!.Query);
@@ -478,7 +538,7 @@ public sealed partial class BridgeTests
             app.UseAuthorization();
             app.MapMcpOAuth(settings, simplicate);
             app.MapStreaikMcpAccessMetadata(graphObo: true);
-            app.MapStreaikMcpDiscovery(McpOAuth.Policy);
+            app.MapEntraMcpDiscovery(settings);
             if (settings.Servers.TryGetValue("google-images", out var images))
             app.MapGet("/delegated", async (string target, IMcpOnBehalfOf obo) =>
             {
