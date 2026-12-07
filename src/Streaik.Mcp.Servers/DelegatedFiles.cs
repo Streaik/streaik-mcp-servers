@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -272,8 +273,9 @@ internal sealed partial class DelegatedFiles(IHttpContextAccessor context, IServ
         ? Value(item.GetProperty("file"), "mimeType") ?? "application/octet-stream" : null;
     private static string Id(JsonElement item) => EncodeId(Value(item, "id"));
     private static string Drive(JsonElement item) => EncodeId(IsObject(item, "parentReference") ? Value(item.GetProperty("parentReference"), "driveId") : null);
-    private static string EncodeId(string? value) => value is { Length: > 0 and <= 256 } &&
-        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '!' or '_' or '-' or '=')
+    internal static bool IsDriveId([NotNullWhen(true)] string? value) => value is { Length: > 0 and <= 256 } &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '!' or '_' or '-' or '=');
+    private static string EncodeId(string? value) => IsDriveId(value)
         ? Uri.EscapeDataString(value) : throw new DelegatedFileException("Microsoft Graph returned an invalid file identifier.");
     private static string Name(JsonElement item) => Value(item, "name") is { } name && SafeSegment(name) ? name
         : throw new DelegatedFileException("The folder contains an unsupported filename.");

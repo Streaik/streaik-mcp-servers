@@ -1,7 +1,14 @@
 using System.Net;
 using System.Text.Json;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
 using Streaik.Mcp.Servers;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
+using UglyToad.PdfPig.Writer;
 
 namespace Streaik.Mcp.EntraAuth.Tests;
 
@@ -106,15 +113,21 @@ public sealed partial class BridgeTests
         }
     }
 
-    [Fact]
-    public async Task OneDriveSharingLinkReturnsCsvPagesThroughDelegatedGraph()
+    [Theory]
+    [InlineData("https://1drv.ms/x/s!example", null)]
+    [InlineData("https://graph.microsoft.com/v1.0/drives/drive/items/item/content", "/v1.0/drives/drive/items/item")]
+    [InlineData("https://graph.microsoft.com/beta/me/drive/items/item/content", "/beta/me/drive/items/item")]
+    public async Task OneDriveFileUrlsReturnCsvPagesThroughDelegatedGraph(string uri, string? metadataPath)
     {
-        const string uri = "https://1drv.ms/x/s!example";
         using var graph = new ToolGraphStub(call =>
         {
             Assert.Equal("downstream-token", call.Bearer);
-            Assert.StartsWith("/v1.0/shares/u!", call.Uri.AbsolutePath);
-            Assert.EndsWith("/driveItem", call.Uri.AbsolutePath);
+            if (metadataPath is null)
+            {
+                Assert.StartsWith("/v1.0/shares/u!", call.Uri.AbsolutePath);
+                Assert.EndsWith("/driveItem", call.Uri.AbsolutePath);
+            }
+            else Assert.Equal(metadataPath, call.Uri.AbsolutePath);
             return GraphJson(new { id = "item", name = "report.csv", parentReference = new { driveId = "drive" }, file = new { mimeType = "application/octet-stream" } });
         });
         using var download = new ToolGraphStub(call =>
@@ -128,6 +141,7 @@ public sealed partial class BridgeTests
         var token = await GraphToken(host, Drive);
 
         var first = await ReadPage(new() { ["limit"] = 1 });
+        Assert.Equal(uri, first.GetProperty("uri").GetString());
         Assert.Equal("name,note\n", first.GetProperty("text").GetString());
         var cursor = first.GetProperty("_meta").GetProperty("nextCursor").GetString()!;
         var last = await ReadPage(new() { ["limit"] = 1, ["cursor"] = cursor });
@@ -142,6 +156,111 @@ public sealed partial class BridgeTests
             Assert.True(rpc.TryGetProperty("result", out var result), rpc.GetRawText());
             return result.GetProperty("contents")[0];
         }
+    }
+
+    [Theory]
+    [InlineData(Drive, "beta", "pdf", true)]
+    [InlineData(SharePoint, "v1.0", "docx", false)]
+    [InlineData(Drive, "v1.0", "bin", false)]
+    public async Task PersonalDriveContentUsesTheSharedDecoderOrReturnsTheOriginalBlob(string endpoint, string version, string extension, bool redirect)
+    {
+        const string text = "Drive resource fixture";
+        const string downloadUrl = "https://contoso.sharepoint.com/download?ticket=fixture";
+        var bytes = MakeDriveResource(extension, text);
+        var itemPath = $"/{version}/me/drive/items/item-1";
+        var uri = "https://graph.microsoft.com" + itemPath + "/content";
+        using var graph = new ToolGraphStub(call =>
+        {
+            Assert.Equal("downstream-token", call.Bearer);
+            Assert.Equal(itemPath, call.Uri.PathAndQuery);
+            return GraphJson(new { name = $"resource.{extension}", parentReference = new { driveId = "drive-1" }, file = new { mimeType = "application/octet-stream" } });
+        });
+        using var files = new ToolGraphStub(call =>
+        {
+            Assert.Equal("downstream-token", call.Bearer);
+            Assert.Equal("https://graph.microsoft.com/v1.0/drives/drive-1/items/item-1/content", call.Uri.AbsoluteUri);
+            return redirect ? new(HttpStatusCode.Found) { Headers = { Location = new Uri(downloadUrl) } } : Bytes();
+        });
+        using var download = new ToolGraphStub(call =>
+        {
+            Assert.Null(call.Bearer);
+            Assert.Equal(downloadUrl, call.Uri.AbsoluteUri);
+            return Bytes();
+        });
+        await using var host = await Fixture.StartAsync(graphTools: graph, configureServices: services =>
+        {
+            services.AddHttpClient("mcp-graph-files").ConfigurePrimaryHttpMessageHandler(() => files);
+            services.AddHttpClient("mcp-graph-file-download").ConfigurePrimaryHttpMessageHandler(() => download);
+        });
+
+        var token = await GraphToken(host, endpoint);
+        var rpc = await ReadRpc(await host.McpAsync(endpoint, token, "resources/read", uri, new() { ["uri"] = uri }));
+        var content = Assert.Single(rpc.GetProperty("result").GetProperty("contents").EnumerateArray());
+        Assert.Equal(uri, content.GetProperty("uri").GetString());
+        if (extension == "bin")
+        {
+            Assert.Equal("application/octet-stream", content.GetProperty("mimeType").GetString());
+            Assert.Equal(Convert.ToBase64String(bytes), content.GetProperty("blob").GetString());
+        }
+        else
+        {
+            Assert.Contains(text, content.GetProperty("text").GetString());
+            Assert.False(content.TryGetProperty("blob", out _));
+        }
+        Assert.Single(graph.Calls);
+        Assert.Single(files.Calls);
+        Assert.Equal(redirect ? 1 : 0, download.Calls.Count);
+
+        HttpResponseMessage Bytes() => new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+    }
+
+    [Fact]
+    public async Task PersonalDriveContentRejectsMalformedIdsAndUnapprovedDownloadHosts()
+    {
+        using var graph = new ToolGraphStub(call =>
+        {
+            Assert.Equal("/beta/me/drive/items/item-1", call.Uri.AbsolutePath);
+            return GraphJson(new { name = "report.pdf", parentReference = new { driveId = "drive-1" }, file = new { mimeType = "application/pdf" } });
+        });
+        using var files = new ToolGraphStub(_ => new(HttpStatusCode.Found) { Headers = { Location = new Uri("https://example.test/download") } });
+        using var download = new ToolGraphStub(_ => throw new InvalidOperationException("An unapproved redirect was followed."));
+        await using var host = await Fixture.StartAsync(graphTools: graph, configureServices: services =>
+        {
+            services.AddHttpClient("mcp-graph-files").ConfigurePrimaryHttpMessageHandler(() => files);
+            services.AddHttpClient("mcp-graph-file-download").ConfigurePrimaryHttpMessageHandler(() => download);
+        });
+        var token = await GraphToken(host, Drive);
+        Assert.Equal((int)McpErrorCode.ResourceNotFound, await ReadError("invalid%2Fitem"));
+        Assert.Empty(graph.Calls);
+        Assert.Empty(files.Calls);
+
+        Assert.Equal((int)McpErrorCode.InternalError, await ReadError("item-1"));
+        Assert.Single(graph.Calls);
+        Assert.Single(files.Calls);
+        Assert.Empty(download.Calls);
+
+        async Task<int> ReadError(string itemId)
+        {
+            var uri = $"https://graph.microsoft.com/beta/me/drive/items/{itemId}/content";
+            var rpc = await ReadRpc(await host.McpAsync(Drive, token, "resources/read", uri, new() { ["uri"] = uri }), allowRpcError: true);
+            return rpc.GetProperty("error").GetProperty("code").GetInt32();
+        }
+    }
+
+    private static byte[] MakeDriveResource(string extension, string text)
+    {
+        if (extension == "bin") return [1, 2, 3];
+        if (extension == "pdf")
+        {
+            using var builder = new PdfDocumentBuilder();
+            var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+            builder.AddPage(200, 200).AddText(text, 12, new PdfPoint(10, 150), font);
+            return builder.Build();
+        }
+        using var stream = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document))
+            doc.AddMainDocumentPart().Document = new Document(new Body(new Paragraph(new Run(new Text(text)))));
+        return stream.ToArray();
     }
 
     [Fact]

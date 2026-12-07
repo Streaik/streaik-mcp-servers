@@ -154,6 +154,17 @@ internal sealed class GraphWorkspaceContent(GraphToolSession session, DelegatedF
         // Graph /content can return a temporary URL; use the constrained download client instead.
         var uri = new Uri(Graph + path);
         var parts = uri.AbsolutePath.Split('/');
+        if (parts is ["", "beta" or "v1.0", "me", "drive", "items", var myItem, "content"] && uri.Query.Length == 0)
+        {
+            var itemId = Uri.UnescapeDataString(myItem);
+            if (!DelegatedFiles.IsDriveId(itemId)) throw NotFound();
+
+            var details = await GetJsonAsync($"/{parts[1]}/me/drive/items/{Uri.EscapeDataString(itemId)}", ct);
+            if (Property(details, "file").ValueKind != JsonValueKind.Object) throw NotFound();
+            var driveId = Required(Value(Property(details, "parentReference"), "driveId"));
+            return (DriveMediaType(details),
+                await files.DownloadDriveFileAsync(driveId, itemId, await session.GetTokenAsync(ct), ct, Limit));
+        }
         if (parts is ["", _, "drives", var drive, "items", var item, "content"] && uri.Query.Length == 0)
         {
             var details = await GetJsonAsync(uri.AbsolutePath[..^"/content".Length], ct);
