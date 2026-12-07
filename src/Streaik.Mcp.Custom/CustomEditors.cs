@@ -11,6 +11,15 @@ internal sealed class CustomEditors(ICustomMcpStore store, CustomMcpRoutes route
         return await ReadAsync(id, active, ct);
     }
 
+    internal async IAsyncEnumerable<OwnedMcp> ListOwnedEntriesAsync(CustomUser user,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var id in store.ListAsync(ct))
+            if (routes.IsServerId(id) && await store.GetAsync(id, ct) is { } entry &&
+                entry.Manifest.IsOwner(user.Tenant, user.Id) && entry.Manifest.GetActive() is { } active)
+                yield return new(id, entry.Manifest, active, entry.ETag);
+    }
+
     internal async Task<object> ListOwnedAsync(CustomUser user, string origin, string? search, CancellationToken ct)
     {
         var results = new List<(string Id, bool Hidden)>();
@@ -39,16 +48,19 @@ internal sealed class CustomEditors(ICustomMcpStore store, CustomMcpRoutes route
         if (await store.GetAsync(id, ct) is not null) throw new CustomMcpConflict();
     }
 
-    internal async Task CreateAsync(CustomUser user, string id, CustomDefinition definition, CancellationToken ct)
+    internal async Task CreateAsync(CustomUser user, string id, CustomDefinition definition, CancellationToken ct, bool hidden = true)
     {
         var active = await PutAsync(id, definition, ct);
-        await store.SaveAsync(id, new(user.Tenant, [user.Id], [], TenantVisible: false, Hidden: true, active), null, ct);
+        await store.SaveAsync(id, new(user.Tenant, [user.Id], [], TenantVisible: false, Hidden: hidden, active), null, ct);
     }
 
     internal Task<CustomDefinition> ReadAsync(OwnedMcp entry, CancellationToken ct) => ReadAsync(entry.Id, entry.Active, ct);
 
     internal async Task SaveAsync(OwnedMcp entry, CustomDefinition definition, CancellationToken ct) =>
         await store.SaveAsync(entry.Id, entry.Manifest.WithActive(await PutAsync(entry.Id, definition, ct)), entry.ETag, ct);
+
+    internal async Task SaveAsync(OwnedMcp entry, CustomDefinition definition, bool hidden, CancellationToken ct) =>
+        await store.SaveAsync(entry.Id, (entry.Manifest with { Hidden = hidden }).WithActive(await PutAsync(entry.Id, definition, ct)), entry.ETag, ct);
 
     internal Task SavePolicyAsync(OwnedMcp entry, CustomManifest policy, CancellationToken ct) =>
         store.SaveAsync(entry.Id, policy.WithActive(entry.Active), entry.ETag, ct);

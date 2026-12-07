@@ -94,19 +94,25 @@ public static class CustomHosting
             };
         });
 
-        void MapEditor(string path, string title, string description, params Type[] toolTypes)
+        void MapEditor(string path, string name, string title, string description, string instructions, params Type[] toolTypes)
         {
             var id = path[1..];
+            const string iconRoot = "https://registry.npmmirror.com/@lobehub/icons-static-png/latest/files/";
+            Icon[] icons = [new() { Source = iconRoot + "dark/mcp.png", Theme = "dark" }, new() { Source = iconRoot + "light/mcp.png", Theme = "light" }];
             var server = JsonSerializer.SerializeToElement(new Dictionary<string, object>
             {
                 ["$schema"] = McpDiscovery.ServerSchema, ["name"] = id, ["title"] = title,
-                ["description"] = description,
+                ["description"] = description, ["icons"] = icons,
                 ["version"] = CustomDefinition.InitialVersion, ["remotes"] = new[] { new { type = "streamable-http" } },
-            });
+            }, McpJsonUtilities.DefaultOptions);
             var tools = CustomEditorTools.Create(toolTypes);
+            foreach (var tool in tools)
+                if (tool.ProtocolTool.Name.StartsWith("model_context_", StringComparison.Ordinal) && tool.ProtocolTool.Icons is not { Count: > 0 })
+                    tool.ProtocolTool.Icons = icons;
             var endpoint = app.MapStreaikMcpTransport(path, server, session =>
             {
-                session.ServerInfo = new() { Name = id, Title = title, Version = CustomDefinition.InitialVersion };
+                session.ServerInfo = new() { Name = name, Title = title, Description = description, Icons = icons, Version = CustomDefinition.InitialVersion };
+                session.ServerInstructions = instructions;
                 session.ToolCollection = tools;
             }, authorizationPolicy, corsPolicy).WithMetadata(new CustomEditorTools.EditorOrigin(origin));
             configureAuthentication?.Invoke(endpoint);
@@ -122,10 +128,12 @@ public static class CustomHosting
             });
         }
 
-        MapEditor(ContentEditor, "ModelContext Editor", "Edit the content of custom MCP servers you own.",
-            typeof(CustomContentTools), typeof(CustomPromptTools), typeof(CustomResourceTools));
-        MapEditor(SecurityEditor, "ModelContext Security", "Manage connection and discovery policies for custom MCP servers you own.",
-            typeof(CustomSecurityTools));
+        MapEditor(ContentEditor, "ModelContext-Editor", "ModelContext Editor", "Admin tool to browse and edit MCP servers, resources and prompts for governance.",
+            "Use the read-only ModelContextEditor list/get/search tools to retrieve servers, resources, resourceTemplates, prompts and statistics. Use mutation tools only when items need to be created, updated or deleted.",
+            typeof(CustomContentTools), typeof(CustomPromptTools), typeof(CustomResourceTools), typeof(LegacyContentTools));
+        MapEditor(SecurityEditor, "ModelContext-Security", "ModelContext Security", "Manage MCP server security: owners, access groups and protected resource settings.",
+            "Only owners can edit servers. Use the read-only ModelContextEditor list/search tools to retrieve editable MCP servers and their metadata. Security groups can grant connection access; custom MCP servers remain protected.",
+            typeof(CustomSecurityTools), typeof(LegacySecurityTools));
     }
 
     internal static void ConfigureDefinition(McpServerOptions session, CustomDefinition definition)

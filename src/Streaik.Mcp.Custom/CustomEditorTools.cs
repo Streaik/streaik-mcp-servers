@@ -16,7 +16,8 @@ internal static class CustomEditorTools
     internal static McpServerPrimitiveCollection<McpServerTool> Create(params Type[] types)
     {
         var tools = new McpServerPrimitiveCollection<McpServerTool>();
-        foreach (var method in types.SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly)))
+        foreach (var method in types.SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly))
+                     .Where(method => method.IsDefined(typeof(McpServerToolAttribute))))
             tools.Add(McpServerTool.Create(method));
         return tools;
     }

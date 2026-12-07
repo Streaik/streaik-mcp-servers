@@ -19,7 +19,7 @@ public sealed partial class BridgeTests
         var registry = await listed.Content.ReadFromJsonAsync<JsonElement>();
         var remotes = registry.GetProperty("servers").EnumerateArray()
             .Select(item => item.GetProperty("server").GetProperty("remotes")[0].GetProperty("url").GetString()).ToArray();
-        foreach (var (path, count) in new[] { ("/modelcontext-editor", 26), ("/modelcontext-security", 8) })
+        foreach (var (path, count) in new[] { ("/modelcontext-editor", 50), ("/modelcontext-security", 13) })
         {
             var endpoint = Base + path;
             Assert.Contains(endpoint, remotes);
@@ -42,7 +42,7 @@ public sealed partial class BridgeTests
                     Assert.DoesNotContain(property.Name, new[] { "etag", "request", "ct" });
                     var type = property.Value.GetProperty("type");
                     var types = type.ValueKind == JsonValueKind.Array ? type.EnumerateArray().Select(value => value.GetString()).ToArray() : [type.GetString()];
-                    Assert.All(types, value => Assert.Contains(value, new[] { "string", "boolean", "null" }));
+                    Assert.All(types, value => Assert.Contains(value, new[] { "string", "boolean", "null", "number" }));
                 }
             }
         }
@@ -55,6 +55,59 @@ public sealed partial class BridgeTests
             using var obsoleteMetadata = await host.Client.GetAsync("/.well-known/oauth-protected-resource/team/mcp" + path);
             Assert.Equal(HttpStatusCode.NotFound, obsoleteMetadata.StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task LegacyManagementContractsOperateOnTheCurrentCustomStore()
+    {
+        await using var host = await StartCustomManagement(new());
+        var editor = Base + CustomHosting.ContentEditor;
+        var security = Base + CustomHosting.SecurityEditor;
+        var edit = await ManagementToken(host, editor);
+        var secure = await ManagementToken(host, security);
+        const string serverName = "legacy-editor-test";
+        const string promptName = "greet";
+        const string uri = "https://files.example.test/report.json";
+        const string uriTemplate = "https://files.example.test/{report}.json";
+        var ownerUserId = Guid.NewGuid().ToString("D");
+        var securityGroupId = Guid.NewGuid().ToString("D");
+        var listed = Result(await ReadRpc(await host.McpAsync(security, secure, "tools/list"))).GetProperty("tools");
+        var addOwner = Assert.Single(listed.EnumerateArray(), tool => tool.GetProperty("name").GetString() == "model_context_security_editor_add_owner");
+        Assert.Equal("Adds an owner to a MCP-server", addOwner.GetProperty("description").GetString());
+        Assert.EndsWith("/dark/mcp.png", addOwner.GetProperty("icons")[0].GetProperty("src").GetString());
+        Assert.Equal(new[] { "serverName", "ownerUserId" }, addOwner.GetProperty("inputSchema").GetProperty("required")
+            .EnumerateArray().Select(value => value.GetString()));
+
+        var created = AssertSuccess(await ManagementCall(host, editor, edit, "model_context_editor_create_server",
+            new { serverName, serverTitle = "Legacy", serverDescription = "Legacy MCP", hidden = true }));
+        Assert.Equal(serverName, created.GetProperty("name").GetString());
+        Assert.True(created.GetProperty("secured").GetBoolean());
+
+        var prompt = AssertSuccess(await ManagementCall(host, editor, edit, "model_context_editor_add_prompt",
+            new { serverName, promptName, prompt = "Hello {name}" }));
+        Assert.Equal("Hello {name}", prompt.GetProperty("prompt").GetString());
+        Assert.Equal("name", prompt.GetProperty("template").GetProperty("arguments")[0].GetProperty("name").GetString());
+        var current = AssertSuccess(await ManagementCall(host, editor, edit, "get_custom_mcp_prompt", new { id = serverName, promptName }));
+        Assert.Contains("Hello {name}", current.GetRawText());
+
+        var resource = AssertSuccess(await ManagementCall(host, editor, edit, "model_context_editor_add_resource",
+            new { serverName, uri, name = "report", mimeType = "application/json", priority = 0.5 }));
+        Assert.Equal(uri, resource.GetProperty("uri").GetString());
+        Assert.Equal(0.5, resource.GetProperty("annotations").GetProperty("priority").GetDouble());
+        var template = AssertSuccess(await ManagementCall(host, editor, edit, "model_context_editor_add_resource_template",
+            new { serverName, uriTemplate, name = "reports" }));
+        Assert.Equal(uriTemplate, template.GetProperty("uriTemplate").GetString());
+
+        var last = await ManagementCall(host, security, secure, "model_context_security_editor_remove_owner", new { serverName, ownerUserId = User });
+        Assert.True(IsError(last));
+        var added = await ManagementCall(host, security, secure, "model_context_security_editor_add_owner", new { serverName, ownerUserId });
+        Assert.False(IsError(added), added.GetRawText());
+        var group = await ManagementCall(host, security, secure, "model_context_security_editor_add_security_group", new { serverName, securityGroupId });
+        Assert.False(IsError(group), group.GetRawText());
+        var access = AssertSuccess(await ManagementCall(host, security, secure, "get_custom_mcp_access", new { id = serverName }));
+        Assert.Contains(ownerUserId, access.GetProperty("owners").EnumerateArray().Select(value => value.GetString()));
+        Assert.Equal(securityGroupId, Assert.Single(access.GetProperty("groups").EnumerateArray()).GetString());
+        Assert.False(access.GetProperty("tenantVisible").GetBoolean());
     }
 
     [Fact]

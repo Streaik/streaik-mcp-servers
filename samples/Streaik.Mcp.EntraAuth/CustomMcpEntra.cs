@@ -1,5 +1,6 @@
 using Streaik.Mcp.Custom;
 using Streaik.Mcp.Custom.AzureBlob;
+using Streaik.Mcp.Servers;
 
 namespace Streaik.Mcp.EntraAuth;
 
@@ -11,6 +12,14 @@ internal static class CustomMcpEntra
         var name = configuration["Mcp:Custom:Container"];
         services.AddSingleton<ICustomMcpStore>(new CustomBlobStore(connection, string.IsNullOrWhiteSpace(name) ? CustomBlobStore.DefaultContainer : name));
         services.AddStreaikCustomMcp(EntraProfiles.CustomRoutes);
+        services.AddSingleton(_ =>
+        {
+            var entries = McpCatalog.Servers.Values;
+            return new LegacyStaticMcpCounts(entries.Count(), Count("prompts"), Count("resources"), Count("resourceTemplates"));
+
+            int Count(string collection) => entries.Sum(entry => entry.Capabilities.TryGetProperty(collection, out var value)
+                ? value.GetArrayLength() : 0);
+        });
         services.AddCustomWebResources<CustomEntraAccess>();
         services.Configure<CustomWebResourceOptions>(configuration.GetSection("Mcp:Custom:Resources"));
     }
