@@ -84,7 +84,7 @@ public static class McpDiscovery
                 servers.Add(new JsonObject { ["server"] = server, ["_meta"] = null });
             }
             return Results.Json(new JsonObject { ["servers"] = servers, ["metadata"] = new JsonObject { ["count"] = servers.Count } });
-        }).AllowAnonymous().RequireCors(policy => policy.AllowAnyOrigin().WithMethods("GET").AllowAnyHeader());
+        }).WithTags("Model Context").AllowAnonymous().RequireCors(policy => policy.AllowAnyOrigin().WithMethods("GET").AllowAnyHeader());
     }
 
     private static JsonArray EntraBearerHeaders() => new(new JsonObject
