@@ -26,8 +26,15 @@ public sealed partial class BridgeTests
         var endpoint = Base + "/" + id;
         var keys = McpCatalog.Servers[id];
         Assert.True(keys.AllowAnonymous);
-        using var metadata = await entra.Client.GetAsync("/.well-known/oauth-protected-resource/team/mcp/" + id);
-        Assert.Equal(HttpStatusCode.NotFound, metadata.StatusCode);
+        foreach (var origin in new[] { "http://localhost:5174", "https://untrusted.example.test" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/.well-known/oauth-protected-resource/team/mcp/" + id);
+            request.Headers.Add("Origin", origin);
+            using var metadata = await entra.Client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.NotFound, metadata.StatusCode);
+            Assert.Equal(origin == "http://localhost:5174", metadata.Headers.TryGetValues("Access-Control-Allow-Origin", out var origins));
+            if (origins is not null) Assert.Equal(origin, Assert.Single(origins));
+        }
         using var exchange = await entra.TokenAsync("default", Exchange(entra.Jwt(DefaultApp, Spa), endpoint));
         Assert.Equal(HttpStatusCode.BadRequest, exchange.StatusCode);
         using var protectedRoute = await entra.McpAsync(Default, method: "server/discover");

@@ -70,6 +70,11 @@ internal static class McpOAuth
 
         if (settings.CustomEnabled) app.MapCustomMcp(settings);
 
+        // A missing OAuth document is the credential-only signal for a headerless public server.
+        // Apply the same origin policy to the 404 so hosted web clients can read it without an MCP probe.
+        app.MapGet(EntraProfiles.ResourceMetadata + settings.Prefix + "/{**unregistered}", () => Results.NotFound())
+            .AllowAnonymous().RequireCors("StreaikMcp");
+
         foreach (var profile in settings.Profiles.Values)
         {
             var issuer = settings.Issuer(profile);
