@@ -26,7 +26,8 @@ internal static class CustomPromptTools
         definition with { Prompts = Add(definition.Prompts, new(RequiredText(body), new()
         {
             Name = RequiredText(promptName), Title = Text(title), Description = Text(description),
-        }), Name, "Prompt") }, ct, new("promptName", promptName), new("body", body), new("title", title), new("description", description));
+        }), Name, "Prompt") }, ct, new("promptName", promptName), new("body", body, MaxLength: CustomDefinition.MaxBytes),
+            new("title", title), new("description", description));
 
     [McpServerTool(Name = "update_custom_mcp_prompt", Destructive = true, OpenWorld = false), Description("Update a prompt's body, title or description without changing its arguments. An empty title or description clears it.")]
     public static Task<CallToolResult> UpdatePrompt(RequestContext<CallToolRequestParams> request, string id, string promptName,
@@ -35,7 +36,8 @@ internal static class CustomPromptTools
         RequireChanges(body, title, description);
         return definition with { Prompts = Update(definition.Prompts, promptName, Name, "Prompt", prompt => new(
             body is null ? prompt.Prompt : RequiredText(body), CopyPrompt(prompt.Template, prompt.Template.Arguments, title, description))) };
-    }, ct, new("promptName", promptName), new("body", body), new("title", title), new("description", description));
+    }, ct, new("promptName", promptName), new("body", body, MaxLength: CustomDefinition.MaxBytes),
+        new("title", title), new("description", description));
 
     [McpServerTool(Name = "remove_custom_mcp_prompt", Destructive = true, OpenWorld = false), Description("Remove one prompt and all its arguments.")]
     public static Task<CallToolResult> RemovePrompt(RequestContext<CallToolRequestParams> request, string id, string promptName, CancellationToken ct) =>

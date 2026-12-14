@@ -31,7 +31,8 @@ internal static class CustomContentTools
             Title = Text(title), Description = Text(description), WebsiteUrl = Website(websiteUrl),
         }, Text(instructions), [], [], []);
         Review(request, user, null, "Review the new owner-only custom MCP.", ct,
-            new("id", id), new("title", title), new("description", description), new("instructions", instructions), new("websiteUrl", websiteUrl));
+            new("id", id), new("title", title), new("description", description),
+            new("instructions", instructions, MaxLength: CustomDefinition.MaxBytes), new("websiteUrl", websiteUrl));
         await editor.CreateAsync(user, id, definition, ct);
         return new { id, url = Url(request, id) };
     });
@@ -71,7 +72,8 @@ internal static class CustomContentTools
                     Description = Text(description, info.Description), WebsiteUrl = websiteUrl is null ? info.WebsiteUrl : Website(websiteUrl),
                 },
             };
-        }, ct, new("title", title), new("description", description), new("instructions", instructions), new("websiteUrl", websiteUrl));
+        }, ct, new("title", title), new("description", description),
+            new("instructions", instructions, MaxLength: CustomDefinition.MaxBytes), new("websiteUrl", websiteUrl));
 
     [McpServerTool(Name = "delete_custom_mcp", Destructive = true, OpenWorld = false), Description("Delete an MCP you own and stop serving it at its stable URL.")]
     public static Task<CallToolResult> DeleteServer(RequestContext<CallToolRequestParams> request, string id, CancellationToken ct) =>

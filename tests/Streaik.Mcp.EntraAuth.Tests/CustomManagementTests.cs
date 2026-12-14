@@ -238,11 +238,27 @@ public sealed partial class BridgeTests
         var securityToken = await ManagementToken(host, security);
         const string id = "review";
 
-        var create = await ManagementCall(host, editor, editorToken, "create_custom_mcp", new { id, title = "Review" }, FormCapability);
+        var proposed = new { id, title = "Review", instructions = "First instruction\nSecond instruction" };
+        var create = await ManagementCall(host, editor, editorToken, "create_custom_mcp", proposed, FormCapability);
         Assert.Equal("input_required", create.GetProperty("resultType").GetString());
         Assert.Null(await store.GetAsync(id, default));
-        AssertSuccess(await ManagementCall(host, editor, editorToken, "create_custom_mcp", new { id, title = "Review" },
-            FormCapability, create, new { action = "accept", content = new { id, title = "Review" } }));
+        var createFields = ReviewFields(create);
+        Assert.Equal(CustomDefinition.MaxBytes, createFields.GetProperty("instructions").GetProperty("maxLength").GetInt32());
+        Assert.Equal(proposed.instructions, createFields.GetProperty("instructions").GetProperty("default").GetString());
+        Assert.False(createFields.GetProperty("title").TryGetProperty("maxLength", out _));
+        AssertSuccess(await ManagementCall(host, editor, editorToken, "create_custom_mcp", proposed,
+            FormCapability, create, new { action = "accept", content = proposed }));
+
+        const string addPrompt = "add_custom_mcp_prompt";
+        var prompt = new { id, promptName = "review-note", body = "First line\nSecond line" };
+        var promptReview = await ManagementCall(host, editor, editorToken, addPrompt, prompt, FormCapability);
+        var body = ReviewFields(promptReview).GetProperty("body");
+        Assert.Equal(CustomDefinition.MaxBytes, body.GetProperty("maxLength").GetInt32());
+        Assert.Equal(prompt.body, body.GetProperty("default").GetString());
+        Assert.True(IsError(await ManagementCall(host, editor, editorToken, addPrompt, prompt, FormCapability, promptReview,
+            new { action = "accept", content = new { id, prompt.promptName, body = "Changed text" } })));
+        AssertSuccess(await ManagementCall(host, editor, editorToken, addPrompt, prompt, FormCapability, promptReview,
+            new { action = "accept", content = prompt }));
 
         // Refuse altered arguments, altered replies and decline/cancel, even though they refer to a real prompt.
         const string tool = "set_custom_mcp_tenant_access";
@@ -284,6 +300,9 @@ public sealed partial class BridgeTests
 
         Task<JsonElement> Continue(object response, object? changed = null, string? token = null) =>
             ManagementCall(host, security, token ?? securityToken, tool, changed ?? args, FormCapability, pending, response);
+
+        static JsonElement ReviewFields(JsonElement pending) => pending.GetProperty("inputRequests").GetProperty("confirmChange")
+            .GetProperty("params").GetProperty("requestedSchema").GetProperty("properties");
     }
 
     private static Task<Fixture> StartCustomManagement(MemoryCustomStore store, bool forwardScheme = false) => Fixture.StartAsync(

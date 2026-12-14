@@ -432,6 +432,7 @@ internal static partial class GraphOutlookMail
         public string Recipients { get; set; } = default!;
 
         [JsonPropertyName("comment")]
+        [MaxLength(int.MaxValue)]
         public string? Comment { get; set; }
     }
 
@@ -448,6 +449,7 @@ internal static partial class GraphOutlookMail
         public string? Subject { get; set; }
 
         [JsonPropertyName("body")]
+        [MaxLength(int.MaxValue)]
         public string? Body { get; set; }
 
         [JsonPropertyName("bodyType")]

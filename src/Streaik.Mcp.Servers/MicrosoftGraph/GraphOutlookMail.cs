@@ -348,6 +348,7 @@ internal static partial class GraphOutlookMail
 
         [JsonPropertyName("comment")]
         [Required]
+        [MaxLength(int.MaxValue)]
         [Description("Reply content")]
         public string Comment { get; set; } = string.Empty;
     }
@@ -427,6 +428,7 @@ internal static partial class GraphOutlookMail
         public ReplyTypeEnum ReplyType { get; set; } = ReplyTypeEnum.Reply;
 
         [JsonPropertyName("comment")]
+        [MaxLength(int.MaxValue)]
         [Description("Optional plain-text comment for the reply draft.")]
         public string? Comment { get; set; }
     }
@@ -440,6 +442,7 @@ internal static partial class GraphOutlookMail
         public string ToRecipients { get; set; } = string.Empty;
 
         [JsonPropertyName("comment")]
+        [MaxLength(int.MaxValue)]
         [Description("Optional plain-text comment for the forward draft.")]
         public string? Comment { get; set; }
     }

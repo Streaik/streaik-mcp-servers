@@ -312,6 +312,7 @@ internal static partial class GraphOutlookCalendar
         public string Subject { get; set; } = string.Empty;
 
         [JsonPropertyName("body")]
+        [MaxLength(int.MaxValue)]
         [Description("Description or body of the event.")]
         public string? Body { get; set; }
 
@@ -350,6 +351,7 @@ internal static partial class GraphOutlookCalendar
         public string? Subject { get; set; }
 
         [JsonPropertyName("body")]
+        [MaxLength(int.MaxValue)]
         public string? Body { get; set; }
 
         [JsonPropertyName("bodyType")]

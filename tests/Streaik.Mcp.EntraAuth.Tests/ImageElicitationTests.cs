@@ -69,7 +69,9 @@ public sealed partial class BridgeTests
         Assert.Equal(new[] { "prompt", "model" }, schema.GetProperty("required").EnumerateArray().Select(field => field.GetString()));
         var fields = schema.GetProperty("properties");
         Assert.Equal("Original prompt", fields.GetProperty("prompt").GetProperty("default").GetString());
+        Assert.Equal(16_384, fields.GetProperty("prompt").GetProperty("maxLength").GetInt32());
         Assert.Equal(google ? "gemini-nano-banana-2.1" : "gpt-image-2.6-flare", fields.GetProperty("model").GetProperty("default").GetString());
+        Assert.Equal(200, fields.GetProperty("model").GetProperty("maxLength").GetInt32());
         Assert.Equal("original", fields.GetProperty("filename").GetProperty("default").GetString());
         Assert.False(fields.TryGetProperty("fileUrl", out _));
         Assert.False(fields.TryGetProperty("referenceImageUrls", out _));

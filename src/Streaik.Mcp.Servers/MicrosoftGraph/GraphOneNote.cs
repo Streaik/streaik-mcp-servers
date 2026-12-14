@@ -185,6 +185,7 @@ internal static class GraphOneNote
 
         [JsonPropertyName("content")]
         [Required]
+        [MaxLength(int.MaxValue)]
         [Description("The HTML content of the new page body.")]
         public string Content { get; set; } = default!;
     }

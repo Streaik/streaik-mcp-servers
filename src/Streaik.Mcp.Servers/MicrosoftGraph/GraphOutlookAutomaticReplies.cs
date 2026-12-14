@@ -95,8 +95,8 @@ internal static class GraphOutlookAutomaticReplies
     public sealed class AutomaticRepliesInput
     {
         [Required, JsonPropertyName("status")] public AutomaticRepliesStatus? Status { get; set; }
-        [Required, JsonPropertyName("internalReplyMessage")] public string InternalReplyMessage { get; set; } = default!;
-        [JsonPropertyName("externalReplyMessage")] public string? ExternalReplyMessage { get; set; }
+        [Required, JsonPropertyName("internalReplyMessage"), MaxLength(int.MaxValue)] public string InternalReplyMessage { get; set; } = default!;
+        [JsonPropertyName("externalReplyMessage"), MaxLength(int.MaxValue)] public string? ExternalReplyMessage { get; set; }
         [JsonPropertyName("externalAudience")] public ExternalAudienceScope? ExternalAudience { get; set; }
         [JsonPropertyName("scheduledStartDateTime")] public DateTimeOffset? ScheduledStartDateTime { get; set; }
         [JsonPropertyName("scheduledEndDateTime")] public DateTimeOffset? ScheduledEndDateTime { get; set; }

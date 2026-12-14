@@ -125,6 +125,7 @@ internal static partial class GraphOneNoteCrud
 
         [Required]
         [JsonPropertyName("content")]
+        [MaxLength(int.MaxValue)]
         public string Content { get; set; } = default!;
     }
 }

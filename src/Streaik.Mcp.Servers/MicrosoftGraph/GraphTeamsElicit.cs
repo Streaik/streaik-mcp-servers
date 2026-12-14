@@ -103,6 +103,7 @@ public class GraphNewChannelMessage
 
     [JsonPropertyName("content")]
     [Required]
+    [MaxLength(int.MaxValue)]
     [Description("Content of the channel message.")]
     public string? Content { get; set; }
 
@@ -126,6 +127,7 @@ public class GraphCreateCalendarEvent
     public string Subject { get; set; } = string.Empty;
 
     [JsonPropertyName("body")]
+    [MaxLength(int.MaxValue)]
     [Description("Description or body of the event.")]
     public string? Body { get; set; }
 

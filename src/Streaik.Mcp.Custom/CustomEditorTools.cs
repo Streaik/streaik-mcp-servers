@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -108,11 +109,13 @@ internal static class CustomEditorTools
             throw new McpException("The confirmation must match the proposed values. Nothing was changed.");
     }
 
-    internal readonly record struct ReviewField(string Name, object? Value, bool TypeToConfirm = false)
+    // Schema metadata must not change the digest of an in-progress review.
+    internal readonly record struct ReviewField(string Name, object? Value, bool TypeToConfirm = false,
+        [property: JsonIgnore] int? MaxLength = null)
     {
         internal ElicitRequestParams.PrimitiveSchemaDefinition Schema() => Value switch
         {
-            string text => new ElicitRequestParams.StringSchema { Title = Name, Default = TypeToConfirm ? null : text },
+            string text => new ElicitRequestParams.StringSchema { Title = Name, Default = TypeToConfirm ? null : text, MaxLength = MaxLength },
             bool value => new ElicitRequestParams.BooleanSchema { Title = Name, Default = value },
             _ => throw new InvalidOperationException("Custom editors only review primitive values."),
         };

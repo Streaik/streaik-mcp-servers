@@ -64,6 +64,39 @@ public sealed partial class BridgeTests
     }
 
     [Fact]
+    public async Task OutlookDraftReviewAdvertisesAndSubmitsMultilineBody()
+    {
+        using var graph = new ToolGraphStub(call => (call.Method, call.Uri.AbsolutePath) switch
+        {
+            ("GET", "/beta/me/messages/draft-1") => GraphJson(new { id = "draft-1", isDraft = true }),
+            ("PATCH", "/beta/me/messages/draft-1") => GraphJson(new { id = "draft-1", isDraft = true }),
+            _ => throw new InvalidOperationException("Unexpected Graph request."),
+        });
+        await using var host = await Fixture.StartAsync(graphTools: graph);
+        var token = await GraphToken(host, Mail);
+        const string tool = "graph_outlook_mail_update_draft";
+        var call = Tool(tool, new { draftId = "draft-1", body = "Original\nBody", subject = "Subject" });
+        var pending = await Call();
+        Assert.Equal("input_required", pending.GetProperty("resultType").GetString());
+        Assert.Equal("GET", Assert.Single(graph.Calls).Method);
+        var input = Assert.Single(pending.GetProperty("inputRequests").EnumerateObject());
+        var fields = input.Value.GetProperty("params").GetProperty("requestedSchema").GetProperty("properties");
+        Assert.Equal(int.MaxValue, fields.GetProperty("body").GetProperty("maxLength").GetInt32());
+        Assert.Equal("Original\nBody", fields.GetProperty("body").GetProperty("default").GetString());
+        Assert.False(fields.GetProperty("subject").TryGetProperty("maxLength", out _));
+
+        const string reviewed = "Reviewed\nBody";
+        call["requestState"] = pending.GetProperty("requestState").GetString()!;
+        call["inputResponses"] = new Dictionary<string, object> { [input.Name] = new { action = "accept", content = new { body = reviewed } } };
+        var result = await Call();
+        Assert.False(IsError(result), result.GetRawText());
+        using var payload = JsonDocument.Parse(Assert.Single(graph.Calls, entry => entry.Method == "PATCH").Body!);
+        Assert.Equal(reviewed, payload.RootElement.GetProperty("body").GetProperty("content").GetString());
+
+        async Task<JsonElement> Call() => Result(await ReadRpc(await host.McpAsync(Mail, token, "tools/call", tool, call, FormCapability)));
+    }
+
+    [Fact]
     public async Task MailMovePreviewsResolvedFolderForClientsThatSupportForms()
     {
         using var graph = new ToolGraphStub(call => (call.Method, call.Uri.AbsolutePath) switch

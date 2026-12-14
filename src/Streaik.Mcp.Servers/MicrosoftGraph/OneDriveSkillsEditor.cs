@@ -28,6 +28,7 @@ public static class OneDriveSkillsEditor
         public string Description { get; set; } = string.Empty;
 
         [JsonPropertyName("instructions")]
+        [MaxLength(int.MaxValue)]
         [Description("Markdown instructions for the SKILL.md body.")]
         public string? Instructions { get; set; }
 
@@ -63,6 +64,7 @@ public static class OneDriveSkillsEditor
 
         [JsonPropertyName("content")]
         [Required]
+        [MaxLength(int.MaxValue)]
         [Description("UTF-8 text content to write into the target file.")]
         public string Content { get; set; } = string.Empty;
     }

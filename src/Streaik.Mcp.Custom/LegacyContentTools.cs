@@ -25,7 +25,8 @@ internal static partial class LegacyContentTools
         }, instructions, [], [], []);
         definition.Validate(id, CustomDefinition.InitialVersion);
         Review(request, user, null, "Review the new MCP server.", ct, new("serverName", name),
-            new("title", title), new("description", description), new("instructions", instructions), new("websiteUrl", website), new("hidden", hidden));
+            new("title", title), new("description", description), new("instructions", instructions, MaxLength: CustomDefinition.MaxBytes),
+            new("websiteUrl", website), new("hidden", hidden));
         await editor.CreateAsync(user, id, definition, ct, hidden ?? false);
         return new { name = id, owners = new[] { user.Id }, secured = true, websiteUrl = definition.ServerInfo.WebsiteUrl,
             hidden = hidden ?? false, securityGroups = Array.Empty<Guid>() };
@@ -54,7 +55,8 @@ internal static partial class LegacyContentTools
         var updated = definition with { ServerInfo = info, Instructions = Text(instructions, definition.Instructions) };
         var hide = hidden ?? entry.Manifest.Hidden;
         Review(request, user, entry.ETag, "Confirm changes to the MCP server.", ct, new("serverName", name),
-            new("title", title), new("description", description), new("websiteUrl", website), new("instructions", instructions), new("hidden", hidden));
+            new("title", title), new("description", description), new("websiteUrl", website),
+            new("instructions", instructions, MaxLength: CustomDefinition.MaxBytes), new("hidden", hidden));
         await editor.SaveAsync(entry, updated, hide, ct);
         return new { name = entry.Id, entry.Manifest.Owners, secured = true, info.Description, info.WebsiteUrl, securityGroups = entry.Manifest.Groups, hidden = hide };
     });
@@ -144,7 +146,7 @@ internal static partial class LegacyContentTools
         });
         var items = add ? Add(d.Prompts, prompt, p => p.Template.Name, "Prompt") : Update(d.Prompts, previous!.Template.Name, p => p.Template.Name, "Prompt", _ => prompt);
         return (d with { Prompts = items }, prompt);
-    }, ct, new("name", name), new("prompt", body), new("title", title), new("description", description));
+    }, ct, new("name", name), new("prompt", body, MaxLength: CustomDefinition.MaxBytes), new("title", title), new("description", description));
 
     private static Task<CallToolResult> ChangePromptArgument(RequestContext<CallToolRequestParams> request, string server,
         string name, string argumentName, bool? required, string? description, CancellationToken ct) => ChangeItem(request, server, "Review the prompt argument.", d =>
