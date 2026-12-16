@@ -154,7 +154,7 @@ public sealed partial class BridgeTests
 
         // Simplicate aliases require the optional Vault-backed host configuration and are covered separately.
         var migrations = McpCatalog.Servers.Values.Where(entry => !entry.Simplicate && entry.CanonicalPath != "/" + entry.Id).ToArray();
-        Assert.Equal(42, migrations.Length);
+        Assert.Equal(43, migrations.Length);
         var todo = McpCatalog.Servers["microsoft-todo"];
         Assert.Equal("/microsoft-todo", Assert.Single(todo.RoutePaths));
         var defaultAssertion = host.Jwt(DefaultApp, Spa);

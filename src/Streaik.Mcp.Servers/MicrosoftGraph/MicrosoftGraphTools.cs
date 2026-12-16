@@ -5,6 +5,7 @@ using Microsoft.Graph.Beta;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Streaik.Mcp.Hosting;
 using Streaik.Mcp.Servers.OpenXml;
 using Streaik.Mcp.Servers.OpenXml.ClosedXml;
 
@@ -21,6 +22,7 @@ public static class MicrosoftGraphTools
     {
         services.AddScoped<GraphToolSession>();
         services.AddScoped<GraphToolFiles>();
+        services.AddScoped<OneDriveCanvasFiles>();
         services.AddScoped<OneDriveSkillFiles>();
         SkillFileDownloads.AddServices(services);
         services.AddScoped<GraphWorkspaceContent>();
@@ -75,6 +77,9 @@ public static class MicrosoftGraphTools
         ["microsoft-sharepoint-pages"] = [typeof(GraphSharePointPages)],
         ["microsoft-contacts"] = [typeof(GraphContacts)],
         ["microsoft-bookings"] = [typeof(GraphBookings)],
+        ["onedrive-canvas"] = [typeof(OneDriveCanvas)],
+        ["onedrive-html-canvas"] = [typeof(OneDriveHtmlCanvas)],
+        ["onedrive-skills"] = [typeof(OneDriveOpenSkills)],
         ["onedrive-skills-editor"] = [typeof(OneDriveSkillsEditor)],
         ["onedrive-memory"] = [typeof(OneDriveMemory)],
         ["github-closedxml"] = [typeof(ClosedXmlTools)],
@@ -97,9 +102,13 @@ public static class MicrosoftGraphTools
 
     public static async ValueTask<ReadResourceResult> ReadWorkspaceResourceAsync(string id, RequestContext<ReadResourceRequestParams> request, CancellationToken ct)
     {
-        if (id is not ("microsoft-onedrive" or "sharepoint"))
+        var input = request.Params?.Uri ?? "";
+        // Canvas tool results link to workspace files. Restrict delegated reads on these routes to workspace links.
+        var canvasLink = (id is "onedrive-canvas" or "onedrive-html-canvas") &&
+            PublicWebResources.TryHttps(input, out var uri) && PublicWebResources.IsWorkspaceHost(uri.IdnHost);
+        if (id is not ("microsoft-onedrive" or "sharepoint") && !canvasLink)
             throw new McpProtocolException("Resource not found in this MCP catalog.", McpErrorCode.ResourceNotFound);
-        try { return await request.Services!.GetRequiredService<GraphWorkspaceContent>().ReadAsync(request.Params?.Uri ?? "", id == "sharepoint", ct); }
+        try { return await request.Services!.GetRequiredService<GraphWorkspaceContent>().ReadAsync(input, id == "sharepoint", ct); }
         catch (Exception e) when (e is GraphToolException or DelegatedFileException or ArgumentException or System.Text.Json.JsonException or HttpRequestException)
         { throw new McpProtocolException("Microsoft Graph could not read this resource. Check the URL and the signed-in user's access.", McpErrorCode.InternalError); }
     }

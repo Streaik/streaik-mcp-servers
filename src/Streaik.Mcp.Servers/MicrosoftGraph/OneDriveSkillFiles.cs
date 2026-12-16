@@ -45,6 +45,18 @@ internal sealed class OneDriveSkillFiles(GraphToolSession session, DelegatedFile
 
     internal async Task<bool> ExistsAsync(string drive, string path, CancellationToken ct) => await FindAsync(drive, path, ct) is not null;
 
+    internal async Task<string[]> ListSkillFoldersAsync(string drive, CancellationToken ct)
+    {
+        var client = await GraphAsync(ct);
+        try
+        {
+            var result = await client.Drives[drive].Root.ItemWithPath(RootFolderName).Children.GetAsync(cancellationToken: ct);
+            return (result?.Value ?? []).Where(item => item.Folder is not null && item.RemoteItem is null && item.Package is null)
+                .Select(item => item.Name).OfType<string>().Where(name => !string.IsNullOrWhiteSpace(name)).ToArray();
+        }
+        catch (ApiException ex) when (ex.ResponseStatusCode == 404) { return []; }
+    }
+
     internal async Task EnsureFolderExistsAsync(string drive, string path, CancellationToken ct)
     {
         var client = await GraphAsync(ct);
